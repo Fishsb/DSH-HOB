@@ -6228,6 +6228,10 @@ export function apply(ctx: any): void {
         note?: string
         verifiedAt: string
         returnTo?: 'back-to-requirement' | 'back-to-plan' | 'back-to-task'
+        /** ⚠ 2026-11-27（B）：孤儿派发交接 —— 原派发方会话 id（必须与记录 owner 逐字相同）。 */
+        handoverFrom?: string
+        /** ⚠ 2026-11-27（B）：交接依据（人读；会追加进 ACC 的 basis）。 */
+        handoverNote?: string
       }): { ok: boolean; reason?: string; state?: DispatchRecordState } {
         const self = typeof input?.self === 'string' && input.self !== '' ? input.self : undefined
         if (self === undefined) {
@@ -6274,8 +6278,29 @@ export function apply(ctx: any): void {
          *      ③ 回读：找不到 `acceptedAt` ⇒ 报"判决没有落到盘上"。
          *   ⇒ 三处统用本函数（`taskId` 优先，旧记录无 `taskId` 时保持 `target` 语义）。
          */
-        const watchMatches = (w: { taskId?: unknown; target?: unknown; owner?: unknown }): boolean =>
-          String(((w.taskId ?? w.target) ?? '')) === target && (w.owner ?? '') === self
+        /**
+         * ⚠⚠ **2026-11-27 · 孤儿派发交接（用户裁定 B）** ─────────────────────────
+         * 病：判决只认 `owner === self` ⇒ **派发方会话一旦死亡（本机实测：session-fe77d315
+         *   压缩失败死亡），它的派发记录再也没人能认领** ⇒ 任务永远验收不了、
+         *   需求永远闭不了环 —— 这是"派活方是单点"的结构洞。
+         * 改法：显式交接两条参数（⛔ 不自动猜 owner、⛔ 不静默放宽）：
+         *   · `handoverFrom` = 原派发方会话 id（必须与记录里的 owner 逐字相同）；
+         *   · `handoverNote` = 交接依据（人读，进 ACC 的 basis）。
+         * 两者都给了才放行；只给一个 ⇒ 仍按"不是我的派发"拒绝（fail-closed）。
+         * ⚠ 独立性不因此放宽：验收者/验收会话仍不得等于实现者（`built_by` 比对在投影层）。
+         */
+        const handoverFrom = typeof (input as { handoverFrom?: unknown })?.handoverFrom === 'string'
+          ? String((input as { handoverFrom?: string }).handoverFrom).trim()
+          : ''
+        const handoverNote = typeof (input as { handoverNote?: unknown })?.handoverNote === 'string'
+          ? String((input as { handoverNote?: string }).handoverNote).trim()
+          : ''
+        const watchMatches = (w: { taskId?: unknown; target?: unknown; owner?: unknown }): boolean => {
+          if (String(((w.taskId ?? w.target) ?? '')) !== target) return false
+          const owner = String(w.owner ?? '')
+          if (owner === self) return true
+          return handoverFrom !== '' && owner === handoverFrom && handoverNote !== ''
+        }
         const basis = normalizeBasis(input?.basis)
         if (basis === undefined) {
           /**
@@ -10623,6 +10648,16 @@ export function createHobOrchTools(
         description: 'accept / send-back 专用：**依据哪几条读数**（字符串数组，⛔ 不许为空）。'
           + '例：["check:orch 239/239 通过", "git status 与基线逐字一致"]。',
       },
+      handoverFrom: {
+        type: 'string',
+        description: '孤儿派发交接：**原派发方会话 id**（必须与派发记录的 owner 逐字相同）。'
+          + '⚠ 只在原派发方已不可用（会话死亡 / 无法再接手）时使用；⛔ 不能用来绕过"这不是我的派发"。',
+      },
+      handoverNote: {
+        type: 'string',
+        description: '孤儿派发交接：**交接依据**（人读，如"原派发会话 session-… 压缩失败死亡，用户 2026-11-27 裁定由本会话接管验收"）。'
+          + '⚠ 会追加进 ACC 的 basis；缺它 ⇒ 交接不放行。',
+      },
       verifiedAt: {
         type: 'string',
         description: 'accept / send-back 专用：**判决发生时刻**（ISO8601，可写时区）。'
@@ -10752,6 +10787,10 @@ export function createHobOrchTools(
         focusReason?: string
         confirmationMode?: string
         confirmationRef?: string
+        /** ⚠ 2026-11-27（B）：孤儿派发交接 —— 原派发方会话 id；与 handoverNote 必须同时给。 */
+        handoverFrom?: string
+        /** ⚠ 2026-11-27（B）：交接依据（人读，进 ACC basis）。 */
+        handoverNote?: string
         pendingAction?: string
         pendingQuestion?: string
         pendingKey?: string
@@ -11035,13 +11074,27 @@ export function createHobOrchTools(
             if (ref !== '') acceptConfirm = { ref }
           }
         }
+        const handoverFromArg = typeof args.handoverFrom === 'string' ? args.handoverFrom.trim() : ''
+        const handoverNoteArg = typeof args.handoverNote === 'string' ? args.handoverNote.trim() : ''
+        if ((handoverFromArg === '') !== (handoverNoteArg === '')) {
+          return JSON.stringify({
+            ok: false,
+            requestedVerdict: args.action === 'accept' ? 'accepted' : 'sent-back',
+            target: args.taskId,
+            reason: '孤儿派发交接需要**同时**给 handoverFrom（原派发方会话 id）与 handoverNote（依据）⇒ ⛔ 只给一个不放行。',
+          })
+        }
+        const judgeBasis = Array.isArray(args.basis) ? args.basis.map(String) : []
         const r = orch.judge({
           self: selfSessionIdOf(exec),
           target: args.taskId,
           verdict: args.action === 'accept' ? 'accepted' : 'sent-back',
-          basis: Array.isArray(args.basis) ? args.basis.map(String) : [],
+          basis: handoverFromArg === ''
+            ? judgeBasis
+            : [...judgeBasis, '孤儿派发交接：原派发方 ' + handoverFromArg + ' 已不可用；依据：' + handoverNoteArg],
           verifiedAt,
           ...(args.returnTo === undefined ? {} : { returnTo: args.returnTo }),
+          ...(handoverFromArg === '' ? {} : { handoverFrom: handoverFromArg, handoverNote: handoverNoteArg }),
         })
         /**
          * ══════════════════════════════════════════════════════════════════════
