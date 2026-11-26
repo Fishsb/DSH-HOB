@@ -1269,16 +1269,37 @@ export function gateScopeUnits(units: readonly StageControlUnit[], scope: GateSc
      *   只把 `addresses` 纳入作用域时，`CHG.req_ids = ["R-1"]` 的需求层
      *   不会被门禁检查 ⇒ 任务会带着没澄清的需求通过。
      */
-    for (const r of [
-      ...arr(root.req_ids),
-      ...(root.kind === 'change'
-        ? changeRequirementIds(root)
-        : []),
-      ...arr(root.addresses),
-      ...arr(root.acceptance_ids),
-      ...arr(root.verify_refs),
-      ...arr(root.evidence_refs),
-    ]) add(r)
+    /**
+     * ⚠⚠ **2026-11-27 · 必须把 `requirement`（单数）也纳入作用域** ────────────
+     *
+     * 病（真机实测，两条真实在途需求 R-01 / R-02 全卡）：
+     *   任务写的是 `requirement = "R-01"`（宿主模板就是这么写的），而本函数
+     *   只读 `req_ids` / `addresses` / `acceptance_ids` …，**独独漏了 `requirement`**
+     *   ⇒ 需求层不进作用域 ⇒ `riskBindingDigestOf(plan, scopeUnits)` 少算
+     *     `related_requirements` ⇒ 摘要与盘上不一致 ⇒ **RP-3 假报 stale**
+     *     ⇒ 派活 / 验证 / 验收全被同一条假缺口拦住。
+     *   实测（2026-11-27）：TSK-01 scope-only=`fnv64:d8b5604d…`、加上 R-01 后
+     *     =`fnv64:6099cffd…` = **盘上摘要**；TSK-11 同形。
+     *   ⚠ 上面 2026-11-08 的注释说"要沿 parent 爬到 R-B"，但爬的只是 parent，
+     *     **没有把祖先的 requirement 拉进来** —— 本条补的就是那一半。
+     *   ⚠ 这不是"放宽门禁"：需求进了作用域之后，G1（未批准）/ 需求字段缺口
+     *     会**如实**出现在 blockers 里（那才是本该拦的）。
+     */
+    const addOwnRefsOf = (u: StageControlUnit): void => {
+      const own = txt((u as unknown as { requirement?: unknown }).requirement)
+      if (own !== '') add(own)
+      for (const r of [
+        ...arr(u.req_ids),
+        ...(u.kind === 'change'
+          ? changeRequirementIds(u)
+          : []),
+        ...arr(u.addresses),
+        ...arr(u.acceptance_ids),
+        ...arr(u.verify_refs),
+        ...arr(u.evidence_refs),
+      ]) add(r)
+    }
+    addOwnRefsOf(root)
     /**
      * ⚠⚠ **2026-11-08：沿 `parent` 一路向上爬到根**（用户报「新任务没走阶段流程」）。
      *
@@ -1302,6 +1323,8 @@ export function gateScopeUnits(units: readonly StageControlUnit[], scope: GateSc
       seen.add(up)
       add(up)
       cursor = units.find((u) => txt(u.id) === up)
+      /** ⚠ 祖先自己的 `requirement` / `req_ids` 也要进作用域（见上条实测）。 */
+      if (cursor !== undefined) addOwnRefsOf(cursor)
     }
   }
   let changed = true
