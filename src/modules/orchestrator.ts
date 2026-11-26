@@ -6265,6 +6265,17 @@ export function apply(ctx: any): void {
           } catch { return undefined }
         })()
         const target = trackTarget ?? requestedTarget
+        /**
+         * ⚠⚠ **2026-11-26 · 唯一匹配器（读写两路同源）** ────────────────────────
+         *   派发记录里 **`target` 存的是执行会话 id**、任务号在 `taskId`
+         *   （实测 closed：`{target:"session-…", taskId:"TSK-15", owner:"session-…"}`）。
+         *   改前读/写/回读三处都只比 `w.target === target`（target 是任务号）
+         *   ⇒ ① 读：判不出"哪一条派发"；② 写：`hitFile` 找不到 ⇒ 整段跳过写盘；
+         *      ③ 回读：找不到 `acceptedAt` ⇒ 报"判决没有落到盘上"。
+         *   ⇒ 三处统用本函数（`taskId` 优先，旧记录无 `taskId` 时保持 `target` 语义）。
+         */
+        const watchMatches = (w: { taskId?: unknown; target?: unknown; owner?: unknown }): boolean =>
+          String(((w.taskId ?? w.target) ?? '')) === target && (w.owner ?? '') === self
         const basis = normalizeBasis(input?.basis)
         if (basis === undefined) {
           /**
@@ -6381,8 +6392,17 @@ export function apply(ctx: any): void {
               continue
             }
             const st = reading.state
-            const hit = st.pending.find((w) => w.target === target && (w.owner ?? '') === self)
-              ?? st.closed.find((w) => w.target === target && (w.owner ?? '') === self)
+            /**
+             * ⚠⚠ **2026-11-26 · 匹配键补 `taskId`（G5 accept 的第二个卡点）** ──────────
+             *   病（真机实测，重启装载新产物后）：accept 已能弹卡（点选被采集），
+             *   但判决入口回 `判不出 TSK-S4 是哪一条派发（不在我的内存、也不在我的盘上记录里）`。
+             *   根因：派发记录里 **`target` 存的是"执行会话 id"**、任务号存在 `taskId` 里
+             *   （实测 closed 记录：`{target:"session-f9808f64…", taskId:"TSK-15", owner:"session-fe77d315…"}`），
+             *   而这里只比 `w.target === target`（target 是任务号）⇒ **真实派发也永远匹配不上**
+             *   ⇒ 验收入口对任何"真派过"的任务恒回"判不出"。
+             *   ⇒ 改法：`(w.taskId ?? w.target) === target`（旧记录没有 taskId 时保持原语义）。
+             */
+            const hit = st.pending.find(watchMatches) ?? st.closed.find(watchMatches)
             if (hit !== undefined) { disk = hit; break }
           }
         } catch {
@@ -6480,15 +6500,14 @@ export function apply(ctx: any): void {
         const hitFile = files.find((f) => {
           try {
             const st = readOrchState(f)
-            return st.pending.some((w) => w.target === target && (w.owner ?? '') === self)
-              || st.closed.some((w) => w.target === target && (w.owner ?? '') === self)
+            return st.pending.some(watchMatches) || st.closed.some(watchMatches)
           } catch { return false }
         }) ?? (files.length === 0 ? stateFileForOwner(self) : undefined)
         const file = hitFile
         if (file !== undefined) {
           try {
             const st = readOrchState(file)
-            const inPending = st.pending.findIndex((w) => w.target === target && (w.owner ?? '') === self)
+            const inPending = st.pending.findIndex(watchMatches)
             if (inPending >= 0) {
               const cur = st.pending[inPending]
               const next: PersistedWatch = {
@@ -6545,8 +6564,7 @@ export function apply(ctx: any): void {
             const selfWs = typeof self === 'string' && self !== '' ? wsRootOfSession(self) : undefined
             for (const f of scanStateFiles(svcCtx, selfWs)) {
               const st = readOrchState(f)
-              const hit = [...st.pending, ...st.closed].find(
-                (w) => w.target === target && (w.owner ?? '') === self)
+              const hit = [...st.pending, ...st.closed].find(watchMatches)
               if (hit !== undefined && typeof (hit as unknown as Record<string, unknown>)[stampedAt] === 'number') {
                 return true
               }
@@ -11092,10 +11110,24 @@ export function createHobOrchTools(
               basis,
               actor: selfSessionIdOf(exec) ?? '',
               /**
-               * ⚠ 验收会话：`accept` 时账本里的 ACC 已由独立验收会话填写；
-               *   本入口的 `self` 只是"调用判决的派活方"，⛔ 不能冒充独立验收会话。
-               *   ⇒ 投影器自己从账本读已有 ACC 的 `acceptance_session`（见 `verdictOps`）。
+               * ⚠⚠ **2026-11-26 · 用户裁定 A（G5 首条 ACC 落不了账的修法）** ────────────
+               *
+               * 病（实测原文）：`accept` 返回 `ok:true / state:accepted`，而
+               *   `ledgerProjection` = `{"ok":false,"reason":"判决缺独立验收会话 ⇒ 判不出独立性，不落账"}`。
+               *   根因：投影器对 `pass` 只从"fact.acceptanceSession / 账本里已有合格 ACC"取验收会话，
+               *   而本入口**一个都不给**、账本又**没有前置 ACC**（这正是第一条 ACC）
+               *   ⇒ **首条 ACC 结构性永远落不了**（不是夹具问题）。
+               *
+               * 用户裁定 A：**accept 的验收会话 = 本会话**。理由：这次「接受」确实是
+               *   **这个会话里的用户点选**（ask 卡片就渲染在这里，`confirmationRef` 也来自这次点选），
+               *   把点选发生的会话记为验收会话是事实；独立性并没有因此失效 ——
+               *   投影器仍会拒 `actor === built_by` 或 `verdictSession === built_by`（见 `verdictOps`）。
+               * ⚠ 只对 `accept` 下发；`send-back` 仍走它自己的 `actor` 口径（不改那条）。
+               * ⚠ 判不出 self ⇒ 不下发（保持原 fail-closed，⛔ 不拿空串洗成合法）。
                */
+              ...(args.action === 'accept' && (selfSessionIdOf(exec) ?? '') !== ''
+                ? { acceptanceSession: selfSessionIdOf(exec) as string }
+                : {}),
               ...(args.returnTo === undefined ? {} : { sendBackTo: args.returnTo }),
               /**
                * ⚠ C-7 / C-12 的结构字段必须从真实判决参数进入投影。
