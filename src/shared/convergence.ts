@@ -290,7 +290,20 @@ export function k3(units: readonly ConvUnit[], chg: ConvUnit, accs: readonly Con
       const u = byId.get(x)
       return u === undefined || u.kind !== 'acc'
     })
-    const taskIdsOfReq = new Set(units.filter((u) => u.kind === 'task' && String(u.parent) === rid).map((t) => String(t.id)))
+    /**
+     * ⚠⚠ **2026-11-28 · 任务的「所属需求」不只在 `parent` 上** ──────────────────
+     * 账本的正常形态是 `task.parent = CHG-xx`、`task.requirement = R-xx`
+     * （宿主派活模板就是这么写的）；本判据原来只认 `parent === rid`，
+     * 于是**所有真实需求的 K-3 都会报「这条需求没有任何 acc」**
+     * —— 真机实测：R-02 的 6 条任务全部 built+verified+accepted，K-3 仍拦收口。
+     * 改法：两条来源都认（`parent` 与 `requirement`/`req_id`），⛔ 不放宽 ACC 判据本身。
+     */
+    const taskIdsOfReq = new Set(units
+      .filter((u) => u.kind === 'task'
+        && (String(u.parent) === rid
+          || String((u as unknown as { requirement?: unknown }).requirement) === rid
+          || String((u as unknown as { req_id?: unknown }).req_id) === rid))
+      .map((t) => String(t.id)))
     const indirect = accs.filter((a) => taskIdsOfReq.has(String(a.parent)))
     const allCandidates = [...direct, ...indirect]
     if (allCandidates.length === 0) {
