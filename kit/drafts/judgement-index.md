@@ -42,7 +42,7 @@
 | `indexIntegrityProblems` | `ledger-lifecycle.ts:282` | `index.toml` 与分片是否一致（缺条目 / 多条 / 悬空） |
 | `ledgerHealthOf` | `ledger-health.ts:102` | **账本健康唯一判据**（4 个出口都调它） |
 | `describeLedgerHealth` | `ledger-health.ts:163` | 把健康问题翻成**人读一句话**（只描述，不判定） |
-| `stageFileProblems` | `stage-controls.ts:1476` | 账本**文件级**问题（缺失 / 不可读 / 形态不认识） |
+| `stageFileProblems` | `stage-controls.ts:1499` | 账本**文件级**问题（缺失 / 不可读 / 形态不认识） |
 
 ### 第 2 层 · 单元判定（每类单元一个入口）
 
@@ -71,16 +71,16 @@
 | `ledgerClosureProblems` | `stage-controls.ts:1192` | 账本闭环缺口（任务图 / 覆盖 / 风险对象） |
 | `taskGraphRiskProblems` | `stage-controls.ts:607` | 任务图整体风险（同路径并行 / 串行依赖） |
 | `taskRiskAgainstPlanProblems` | `stage-controls.ts:639` | 任务风险是否与方案的风险评定矛盾 |
-| `sendBackRoundProblems` | `stage-controls.ts:1526` | **C-30**：回炉轮数上限 —— 当前 task 修订上 `acc`/`verification` 的 `send-back` 条数 ≥3 ⇒ 越界（⇒ 回头改方案，⛔ 不是再修一轮）；⚠ 历史修订不计 · 父任务缺 revision ⇒ 单列「判不出」，⛔ 不当作 0 轮 |
+| `sendBackRoundProblems` | `stage-controls.ts:1549` | **C-30**：回炉轮数上限 —— 当前 task 修订上 `acc`/`verification` 的 `send-back` 条数 ≥3 ⇒ 越界（⇒ 回头改方案，⛔ 不是再修一轮）；⚠ 历史修订不计 · 父任务缺 revision ⇒ 单列「判不出」，⛔ 不当作 0 轮 |
 
 ### 第 4 层 · 闸门
 
 | 函数 | 位置 | 判什么 |
 |---|---|---|
-| `evaluateGate` | `stage-controls.ts:1360` | **唯一闸门入口**：`action` + `scope` ⇒ `GateDecision` |
+| `evaluateGate` | `stage-controls.ts:1383` | **唯一闸门入口**：`action` + `scope` ⇒ `GateDecision` |
 | `gateScopeUnits` | `stage-controls.ts:1258` | 把 `scope` 解析成要判的单元集合 |
-| `gateProblemsAt` | `stage-controls.ts:1448` | 某一阶段的闸门问题（⚠ R-17：必须与字段层用**同一强度**的判据） |
-| `returnStageOf` | `stage-controls.ts:1443` | 阻断原因 ⇒ 该退回到哪一步 |
+| `gateProblemsAt` | `stage-controls.ts:1471` | 某一阶段的闸门问题（⚠ R-17：必须与字段层用**同一强度**的判据） |
+| `returnStageOf` | `stage-controls.ts:1466` | 阻断原因 ⇒ 该退回到哪一步 |
 
 ---
 
@@ -89,10 +89,10 @@
 | 函数 | 位置 | 判什么 |
 |---|---|---|
 | `pipelineDispatchProblems` | `pipeline-view.ts:754` | 派活门禁：任务图无环 / 无悬空 / 覆盖无缺口（G3） |
-| `pipelineRevisionProblems` | `pipeline.ts:656` | 内容变了但 `revision` 没递增 |
-| `pipelineWriteProblems` | `pipeline.ts:725` | 写入前的管线形态校验 |
+| `pipelineRevisionProblems` | `pipeline.ts:660` | 内容变了但 `revision` 没递增 |
+| `pipelineWriteProblems` | `pipeline.ts:729` | 写入前的管线形态校验 |
 | `approvalDecisionProblems` | `pipeline.ts:612` | 批准单元本身是否合法（`decided_by` / 回执 / 修订绑定） |
-| `verificationRevisionProblems` | `pipeline.ts:687` | 技术验证绑定的修订是否仍有效 |
+| `verificationRevisionProblems` | `pipeline.ts:691` | 技术验证绑定的修订是否仍有效 |
 | `selectedOptionValid` | `pipeline.ts:427` | 选中的路径是不是方案里真实存在的选项 |
 | `verifyRefsProblems` | `convergence.ts:117` | 验证引用能否解析（I7 唯一实现） |
 | `decisionChainProblems` | `convergence.ts:151` | 决策链是否完整（I8 唯一实现） |

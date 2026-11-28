@@ -2054,23 +2054,11 @@ function registerBusTools(ctx: any, bus: HobBus, log: (m: string) => void, confi
 /**
  * 注册闭环编排的三个工具（工具**定义**来自 `modules/orchestrator.ts`）。
  *
- * ⚠ 只有三个：`dispatch`（派活并登记回传）+ `status`（看编排状态）+ `control`（停/恢复）。
- *   stop 与 resume 合成一个带 `action` 枚举的工具 —— **每个工具名都占白名单的一个位置**，
- *   两个反义动作不值得占两个名字。
+ * ⚠ 三个：`dispatch` / `status` / `control`（stop 与 resume 合成一个带 `action` 枚举的工具——
+ *   每个工具名都占白名单一个位置，两个反义动作不值得占两个名字）。
  */
 function registerOrchTools(ctx: any, orch: HobOrchestrator, log: (m: string) => void,
-  /**
-   * ⚠⚠ **2026-11-26 · 这里为什么仍是 `(...a: any[])`，以及它的代价**
-   *   实测事故：调用点按位置传了 `notifyOf, focusOf, pendingOf`，
-   *   而工厂实际形参是 `focusOf, askUserOf, pendingOf, notifyOf` ⇒
-   *   **`askUserOf` 槽位装进 `focusOf`**：accept(ask) 62ms 返回「用户点选「」」、卡片不渲染。
-   *   `any[]` 让编译器整段失明 —— 这正是它能悄悄错位的原因。
-   *   ⚠ 试过改成真实签名（`typeof orchFace.createHobOrchTools`），当场又炸出
-   *     `ledgerProjectionOf` 的 fact 联合类型与本地包装不一致 —— 那要另单收拾，
-   *     ⛔ 不在本单（G5 空选择）里顺手改契约。⇒ 保留 `any[]`，
-   *     改用**形参顺序注释**（下方调用点）+ 本注释防复现。
-   *   ↳ 真正修法：把 `createHobOrchTools` 的 11 个位置参数改成**具名依赖对象**（单独立单）。
-   */
+  /** ⚠ 位置参数：`(...a: any[])` 让错位对编译器隐形（详见调用点注释与 commit 25b7ec6）。 */
   createOrchTools: (...a: any[]) => any,
   /** ⚠ 2026-10-22 第 5 轮：`hob_dispatch` 的执行层闸门（§任务书第 12 条）。 */
   proceedGateFor: (sessionOrAgent?: any) => string | undefined,
@@ -2177,28 +2165,11 @@ function registerOrchTools(ctx: any, orch: HobOrchestrator, log: (m: string) => 
     const root = ledgerRootFor(exec)
     return root === undefined ? undefined : pendingDecisions.pendingControlOf(root, String(exec?.agent?.session?.header?.id ?? exec?.agent?.id ?? ''), args ?? {})
   }
-
-  /**
-   * ⚠⚠ **2026-11-26 · 位置参数错位实测（G5 accept(ask) 空选择的根因）** ─────────────
-   *
-   * 病：改前这里按 `notifyOf, focusOf, pendingOf` 三个实参去填
-   *   `createHobOrchTools` 的 `focusOf, askUserOf, pendingOf` 三个形参 ⇒
-   *   **`askUserOf` 槽位装的是 `focusOf`**、`notifyOf` 槽位是 undefined。
-   *   `runAcceptConfirm({ askUser: askUserOf })` 于是把 `focusOf(exec, payload)`
-   *   当成"问用户"调用：它同步返回一个对象，被当成 ok 回答读出 `selected=[]
-   *   ⇒ 现场症状是 accept(ask) **62–67ms 内返回「用户点选「」」**，而浏览器里
-   *   **卡片从未渲染**（因为根本没有 AskUserQuestion 请求发出）。
-   *   ⚠ 批准工具走的是 `createTools` 的 `deps.askUserOf`（接线正确）⇒ 同一环境下
-   *     `hob_pipeline_approve` 的 ask 会真的等人（实测 57s 等我点选）。
-   *   ⚠ 为什么编译器没咬住：`createOrchTools` 的形参类型是 `(...a: any[])`。
-   *   ⇒ 本处按**形参顺序**逐一列出（focusOf → askUserOf → pendingOf → notifyOf），
-   *     并在下方就地保留"形参顺序"注释，避免下一次再插队。
-   */
+  /** ⚠ 2026-11-26 事故：`askUserOf` 槽位曾被 `focusOf` 占用 ⇒ accept(ask) 62ms 返回空选、卡片不渲染。 */
   const askUserOf = askUser.makeAskUserOf(ctx)
   const { dispatch, status, control } = createOrchTools(
     orch,
-    (exec: any, scope?: { taskId?: string; planId?: string; unlock?: 'bootstrap' }) =>
-      proceedGateFor(exec?.agent ?? exec) ?? stageGateFor(exec, scope),
+    (exec: any, scope?: { taskId?: string; planId?: string; unlock?: 'bootstrap' }) => proceedGateFor(exec?.agent ?? exec) ?? stageGateFor(exec, scope),
     workModeFor,
     acceptanceGateFor,
     lifecycleForExec,
