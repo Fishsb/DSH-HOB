@@ -70,7 +70,7 @@
               prefix: |-
                 # Hob · 工作流（由 `workflow.toml` + `spec/` 生成 · ⛔ 手改即红）
 
-                > 模型面版本：`v9` · 字符预算：`48000`。
+                > 模型面版本：`v10` · 字符预算：`48000`。
 
                 > 生成器：`npm run gen:preset-contract`。
                 > ⚠ 本文件是**生成物**：改规则请改同目录的 `workflow.toml` 或 `spec/*.md`，
@@ -417,6 +417,7 @@
                 - `report` (nothing dispatched, reporting): 这轮结论 / 项目位置 / 还没验证 / 要你决定的
                 - `decide` (blocked, user must choose): 这轮结论 / 卡在哪 / 要你决定的 / 还没验证
                 - `talk` (nothing changed, only answered or discussed): 结论 / 分歧或未知 / 下一步
+                - `gate` (ready, waiting for G1/G2 receipt): 这轮结论 / G 闸门 / 要你确认的 / 还没验证
                 - a turn that dispatched work still uses `report` for the brief; the directive above carries the detail
 
                 Never mix sets, never add a block the set lacks, never drop one it has. A block with nothing in it uses that block's own wording.
@@ -429,9 +430,9 @@
 
                 The first line is the stage reading, in exactly this form:
 
-                当前：第 N 步 · <步名> · <对象或动作>
+                当前：第 N 步 · <步名> · <状态> · <一句话对象或动作>
 
-                N and the step name come from the seven steps (需求规格 / 实现方案 / 任务图 / 任务执行 / 技术验证 / 产品验收 / 交付收口); the object is the one item this turn is moving (for example `TSK-080 已派，等回传`). It must agree with the Pipeline view's `activeStage`; the next line names the G1/G2 gate, and the third names the responsible actor and action. When it cannot be decided write `当前：判不出（原因）` rather than dropping the lines.
+                N and the step name come from the business stages 1..6; `<状态>` is this turn's state; 交付收口 is not a seventh step -- it is the final **G6 收口门** after business stage 6. The object is this turn's item. It must agree with the Pipeline view's `activeStage`; the next two lines name the gate and the responsible actor/action. When it cannot be decided write `当前：判不出（原因）` rather than dropping the lines.
 
                 ### 还没验证
                 Name the claim that is not yet proven and what would prove it. Never "should be fine". If you cannot name it, say that. Nothing outstanding: 没有了.

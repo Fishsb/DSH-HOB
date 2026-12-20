@@ -72,7 +72,8 @@ import {
 //   （`writePermissionLevel` / `readPermissionLevel` / `PERMISSION_LEVEL_ORDER` /
 //    `writeWorkMode` / `readWorkMode` / `WORK_MODE_ORDER` 与两个类型）也跟着删 ——
 //   留着的后果是"看起来面板还在用权限/工作方式"，而实际没有任何渲染点用它们。
-//   ⚠ `settings.ts` 里那些函数**仍然保留**（迁移/兼容路径的写入口，见上面的替身注释）。
+//   ⚠ `settings.ts` 里 `writeWorkMode` / `readWorkMode` **仍然保留**（迁移/兼容路径的写入口）；
+//   ⚠ FIX-E2：`permission.level` 已从设置面下线（历史兼容隐藏字段），对应的两个写函数已移除。
 import {
   getSettingsForm, getSettingsSnapshot, subscribeSettingsForm, writeSpawnFields,
   type SettingsSnapshot, type WriteResult,
@@ -653,10 +654,12 @@ function SpawnDefaultsCard(props: {
  *
  * ── 它们的功能去哪了（⛔ 不是被删掉）────────────────────────────────
  *   · 两个值（可读档 / 推进方式）现在**逐会话**在弹窗里选；
- *   · 配置字段 `permission.level` / `workMode.mode` **仍然保留**（旧会话一次性迁移的
- *     取值来源，以及 `resolveSessionPolicy` 的兼容面）—— ⛔ 删代码不等于删配置；
- *   · 写入函数 `writePermissionLevel` / `writeWorkMode` **仍在 `settings.ts`**
- *     （那条迁移/兼容路径的写入口；`check:config` 的 G-7/G-8 钉着它们）；
+ *   · 配置字段 `workMode.mode` **仍然保留**（旧会话一次性迁移的取值来源，以及
+ *     `resolveSessionPolicy` 的兼容面）—— ⛔ 删代码不等于删配置；
+ *   · `permission.level` **只作历史兼容**（FIX-E2：已从设置面下线、无行为消费方；
+ *     `config.ts` 里不标 `.volatile()` ⇒ 不再出现在表单里）；
+ *   · 写入函数 `writeWorkMode` **仍在 `settings.ts`**（那条迁移/兼容路径的写入口；
+ *     `check:config` 的 G-7/G-8 钉着它）；
  *   · 用户在面板上看到的是下面那张「这两项设到哪儿去了」的只读提示卡。
  *
  * ⚠ 判据侧影响（**已报集成席，⛔ 本单不自己改判据**）：
@@ -759,9 +762,11 @@ export function SettingsPanel(): ReactElement {
         *     `create-hob-dialog.tsx`），而配置字段与写入函数照旧保留（迁移用）。
         *
         * ── ⚠ 旧配置仍是**受控迁移来源**（⛔ 不许顺手删配置）──────────────
-        *   `config.permission.level` / `config.workMode.mode` 这两个字段**必须保留**：
-        *   · 旧会话一次性迁移要用它们作**切换时刻快照**（`legacyModeSnapshot`）；
-        *   · 迁移完成前，`resolveSessionPolicy` 的兼容面还读得到它们。
+        *   `config.workMode.mode` 这个字段**必须保留**：
+        *   · 旧会话一次性迁移要用它作**切换时刻快照**（`legacyModeSnapshot`）；
+        *   · 迁移完成前，`resolveSessionPolicy` 的兼容面还读得到它。
+        *   ⚠ `permission.level` 不是迁移来源（FIX-E2 已核实）：它只是历史兼容的隐藏字段，
+        *     保留是为了让旧 profile 里已存的值继续通过校验；今天没有行为消费方。
         *   ⇒ **只下线 UI 控件，⛔ 不删 schema 字段**。这两件事必须分开做，
         *     否则"控件没了"会被误读成"配置也没了"，而后者会破坏迁移。
         */}
@@ -872,11 +877,7 @@ const PANEL_EN: Record<string, string> = {
   'write.notWritable.pre': 'This page does ',
   'write.notWritable.noWrite': 'not allow writes',
   'write.notWritable.post': ') — on non-loopback access the host only changes settings in memory, so this panel refuses the write instead of pretending it saved.',
-  // ── 可读权限控制（2026-10-14 第 144 轮；2026-10-17 改名）──────────────────
-  // ⚠ 两份词典的**键集必须完全一致**（机检 J-5）；值里**不得含 markdown 标记**（J-6）。
   'notes.title': 'When changes take effect',
-  'perm.writing': 'Writing…',
-  'perm.writeFailed': 'Write failed (no reason returned).',
   // ── 工作方式（2026-10-19 · UD-97）──────────────────────────────────────
   // ⚠ 两份词典的**键集必须完全一致**（机检 J-5）；值里**不得含 markdown 标记**（J-6）。
   // ⚠ 显示名只给人看 —— **配置值不进任何用户可见文本**（机检 G 组钉住）。
@@ -964,10 +965,7 @@ const PANEL_ZH: Record<string, string> = {
   'write.notWritable.pre': '当前页面',
   'write.notWritable.noWrite': '不允许写入',
   'write.notWritable.post': '）—— 非本机回环访问时宿主只在内存里改、不落盘，故这里会如实拒写而不是假装保存。',
-  // ── 可读权限控制（2026-10-14 第 144 轮；2026-10-17 改名）──────────────────
   'notes.title': '生效条件与修改入口',
-  'perm.writing': '正在写入…',
-  'perm.writeFailed': '写入失败（宿主未给原因）。',
   // ── 工作方式（2026-10-19 · UD-97）──────────────────────────────────────
   // ⚠ 两份词典的**键集必须完全一致**（机检 J-5）；值里**不得含 markdown 标记**（J-6）。
   // ⚠ 显示名只给人看 —— **配置值不进任何用户可见文本**（机检 G 组钉住）。

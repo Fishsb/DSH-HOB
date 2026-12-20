@@ -18,11 +18,12 @@
  *   ⛔ 不要"顺手"把它判成违规 —— 那会把一条正确设计逼成误报。
  *   真正要守的是：**shared 不许反向依赖 server/modules/preset/client**。
  *
- * ── 四组断言 ──────────────────────────────────────────────────────────
+ * ── 五组断言 ──────────────────────────────────────────────────────────
  *   A 分层方向：A1 shared 零反向依赖 · A2 client 不碰 server/modules · A3 server 不碰 client
  *   B 循环依赖：B1 import 图零环（⚠ DFS 找环，不是"看起来像"）
  *   C 文件规模：C1 单文件行数**只准降不准升**（登记表 FILE_CEILINGS，零余量）
  *   D 单源权威：D1 关键判据在全仓**只有一处定义**；D2 其余位置只许**转接**
+ *   E 文档引用：architecture-overview.md 里每处 `文件:行号 符号` 必须在该行真实出现
  *
  * ── 口径（⚠ 改本文件前先读完）──────────────────────────────────────────
  *   · 依赖边 = **静态 `import ... from '...'` 与 `export ... from '...'`** 的**相对路径**；
@@ -195,7 +196,7 @@ const ALLOWED = new Map([
   ['shared', new Set(['root'])],
   ['server', new Set(['shared', 'root'])],
   ['preset', new Set(['shared', 'server', 'modules', 'root'])],
-  ['modules', new Set(['shared', 'server', 'preset', 'root'])],
+  ['modules', new Set(['shared', 'server', 'root'])],
   ['client', new Set(['shared', 'root'])],
   ['root', new Set(['shared', 'server', 'preset', 'modules', 'client', 'root'])],
 ])
@@ -236,12 +237,14 @@ const ALLOWED = new Map([
     const serverToModules = probe('server', 'modules')
     const sharedToPreset = probe('shared', 'preset')
     const presetToModules = probe('preset', 'modules')
+    const modulesToPreset = probe('modules', 'preset')
     if (sharedToServer && clientToServer && clientToModules && serverToModules && sharedToPreset
       && sharedToShared === false && okEdge === false && okRoot === false
-      && presetToModules === false) {
+      && presetToModules === false && modulesToPreset === true) {
       ok('负向对拍 ✓ 分层判据有牙：shared→server / shared→preset / server→modules /'
         + ' client→server / client→modules 判违规；'
-        + 'shared→shared / modules→shared / modules→root / preset→modules 判合法')
+        + 'shared→shared / modules→shared / modules→root / preset→modules 判合法；'
+        + 'modules→preset 判违规')
     } else {
       bad('负向对拍失败：分层判据**没有分辨力**（该拒的没拒 / 该放的没放）⇒ A 组是假绿')
     }
@@ -352,15 +355,22 @@ const FILE_CEILINGS = new Map([
   // ⚠ 2026-11-11：11347 → 11298（6 个无状态读数搬到 orchestrator-phase-readings.ts）
   // ⚠ 2026-11-12：11298 → 11252（再搬 stateFileForOwner / messageTextOf / userReplyAfter / awaitingUserOf）
   // ⚠ 2026-11-12 续：11252 → 11183（summarizePlan 搬出；WorkPlanTrackStatus/WorkPlanSummary 下沉到 shared/work-plan.ts）
-  ['modules/orchestrator.ts', 11182],
+  // ⚠ 2026-12-19：11182 → 11105（R-03 批前实测；清零余量，避免“文件变小”被当成 skip）
+  // ⚠ 2026-12-20：11105 → 11104（FIX-F：B4.4 注释口径清理后实测；零余量）
+  ['modules/orchestrator.ts', 11104],
   ['client/project-panel.tsx', 4307],
   // ⚠ 2026-11-11：3334 → 3122（派发读数下沉到 shared/dispatch-reading.ts，−212 行）
   ['server/orch-state.ts', 3122],
   ['server/card-wake.ts', 2929],
-  ['modules/tools.ts', 2805],
+  // ⚠ 2026-12-19：2805 → 2807（write_hob 传入 forbidApprovalDecision，R-01）
+  // ⚠ 2026-12-19：2807 → 2855（R-10 判定接线：ledgerFileExistsOf 注入 + stageHealthOfLedger.undecidable 出口，同批新增 SC-52/53/54）
+  // ⚠ 2026-12-20：2855 → 2856（FIX-F：DEFAULTS.ledgerHome 注释更正 +1 行；零余量）
+  ['modules/tools.ts', 2856],
   ['modules/bus.ts', 2271],
-  ['server/hob-write.ts', 2268],
-  ['preset/tools.ts', 2187],
+  // ⚠ 2026-12-19：2268 → 2316（R-01 内容级批准闸 + R-05 unit 名白名单；同批新增负向对拍）
+  ['server/hob-write.ts', 2317],
+  // ⚠ 2026-12-19：2187 → 2172（UNSEEN_SEEN 下沉到 server/unseen-tools-registry.ts）
+  ['preset/tools.ts', 2172],
 ])
 
 {

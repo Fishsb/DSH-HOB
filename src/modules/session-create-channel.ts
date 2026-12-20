@@ -58,14 +58,15 @@ import type { Context } from '@deepseek-ai/cordis'
 import { PERMISSION_LEVELS, DEFAULT_PERMISSION_LEVEL, SESSION_POLICY_SERVICE } from '../config.ts'
 import { DEFAULT_WORK_MODE, WORK_MODE_VALUES } from '../shared/work-mode.ts'
 import { HOB_PRESET_ID } from '../shared/planning-preset.ts'
+import { SESSION_CREATE_PATH } from '../shared/routes.ts'
 import {
   OPEN_READ_LEVELS, OPEN_READ_LEVELS_NOTE, isOpenReadLevel, readLevelNotOpenReason,
 } from '../shared/read-level-policy.ts'
 
 export const name = 'dsh-hob-create-channel'
 
-/** 本插件自己的路由（⚠ 不与宿主 `/api/*` 撞名）。 */
-export const CREATE_CHANNEL_PATH = '/api/dsh-hob/session-create'
+/** 本插件自己的路由（⚠ 值来自 `shared/routes.ts` —— 客户端与这里同一份，⛔ 不各写一份）。 */
+export const CREATE_CHANNEL_PATH = SESSION_CREATE_PATH
 
 /** 票据有效期（ms）。⚠ 短：它只覆盖"用户在弹窗里选完 → 点确认"这一小段。 */
 export const TICKET_TTL_MS = 2 * 60 * 1000

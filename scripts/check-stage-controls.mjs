@@ -232,7 +232,12 @@ console.log('')
     verification_refs: ['EVD-SC'],
     example_results: ['EX-1 | pass | 点保存后出现成功提示'],
   }
-  const accUnits = [{ id: 'TSK-SC', kind: 'task', built_by: 'session-builder' }, accFixture]
+  /** ⚠ R-11（2026-12-19）：verification_refs 必须指向真实 EVD —— 夹具要带证据单元，否则判据无法区分"缺证据"与"假引用"。 */
+  const accUnits = [
+    { id: 'TSK-SC', kind: 'task', built_by: 'session-builder' },
+    { id: 'EVD-SC', kind: 'evidence', status: 'recorded', reading: '命令通过' },
+    accFixture,
+  ]
   const accGood = mod.acceptanceProblems(accFixture, accUnits)
   const accNoSession = mod.acceptanceProblems({ ...accFixture, acceptance_session: '' }, accUnits)
   const accSelf = mod.acceptanceProblems({ ...accFixture, actor: 'session-builder', acceptance_session: 'session-builder' }, accUnits)
@@ -903,7 +908,11 @@ console.log('')
     verification_refs: ['EVD-071'],
     example_results: ['EX-1 | pass | EVD-071 | 点保存后出现提示'],
   }
-  const accUnits = [{ id: 'TSK-SC14', kind: 'task', built_by: 'session-builder' }, accFixture]
+  const accUnits = [
+    { id: 'TSK-SC14', kind: 'task', built_by: 'session-builder' },
+    { id: 'EVD-071', kind: 'evidence', status: 'recorded', reading: '命令通过' },
+    accFixture,
+  ]
   const c12Good = mod.acceptanceProblems({ ...accFixture, example_results: ['EX-1 | pass | EVD-071 | 点保存后出现提示'] }, accUnits)
   if (c12Good.length === 0) ok('SC-14 ✓ 三段式例子结果 + 证据 ⇒ 放行')
   else bad(`SC-14 合法例子结果被阻塞：${c12Good.map((p) => p.rule).join('/')}`)
@@ -1173,6 +1182,8 @@ console.log('')
     const p = []
     const units = [
       { id: 'TSK-V', kind: 'task', status: 'built', parent: 'CHG-V', built_by: 'session-builder', task_brief: 'x/T.md', counterexamples: ['e'], stop_conditions: ['s'], return_to: 'back-to-plan' },
+      /** ⚠ R-11：basis / evidence_refs 指向的 EVD 必须在场，否则"合法验证"会因假引用被判红。 */
+      { id: 'EVD-1', kind: 'evidence', status: 'recorded', reading: '命令通过' },
     ]
     const baseVer = {
       id: 'VER-SC', kind: 'verification', status: 'pass', parent: 'TSK-V', verifier: 'session-verifier',
@@ -1728,6 +1739,15 @@ console.log('')
   const stale = mod.sendBackRoundProblems([t, ...mk(3, '2')])
   /** ⚠ 判不出：父任务没有 `revision` ⇒ 单列，⛔ 不当作 0 轮。 */
   const noRev = mod.sendBackRoundProblems([{ ...t, revision: '' }, ...mk(1, '')])
+  /**
+   * ── V-02（2026-12-20）：父任务有 revision，但 **acc/ver 缺 task_revision** ──
+   *   改前空串被当成「当前修订」⇒ 3 条无 task_revision 的 send-back 直接报 C-30；
+   *   头注释的承诺是「判不出 ⇒ 单列计数」。⇒ 必须 undecidable、⛔ 不计 problems。
+   */
+  const missingChildRev = mod.sendBackRoundProblems([t, ...mk(3, '')])
+  if (missingChildRev.undecidable.length !== 1 || missingChildRev.problems.length !== 0) {
+    p.push('acc/ver 缺 task_revision 没有单列 undecidable（undecidable=' + missingChildRev.undecidable.length + ' · problems=' + missingChildRev.problems.length + '）')
+  }
   /** ⚠ 技术验证的退回**也要算**（不只是 acc）。 */
   const ver = mod.sendBackRoundProblems([t, ...mk(2, '3'),
     { id: 'VER-SC41', kind: 'verification', parent: 'TSK-SC41', status: 'send-back', send_back_to: 'back-to-task', task_revision: '3' }])
@@ -1744,7 +1764,7 @@ console.log('')
 
   if (p.length === 0) {
     ok('SC-41 ✓ **回炉轮数上限有判据**：当前修订 2 轮放行 · **3 轮报 C-30** · 历史修订不计 ·'
-      + ' 技术验证退回也计入 · 父任务缺 revision ⇒ 单列判不出（⛔ 不当作 0 轮）')
+      + ' 技术验证退回也计入 · 父任务缺 revision 或 acc/ver 缺 task_revision ⇒ 单列判不出（⛔ 不当作 0 轮 / 不计 problems）')
     ok('N-SC-41 ✓ **负向对拍**（先自证：夹具真造出了 2 轮 / 3 轮 / 历史修订 3 轮 / 无 revision 四种形态）'
       + ' ⇒ 把阈值改成 4 ⇒ 3 轮那条**必不报**（⛔ 不是恒绿）')
   } else for (const x of p) bad('SC-41 · ' + x)
@@ -1755,6 +1775,248 @@ console.log('')
     bad('N-SC-41 · 把 limit 抬到 4 之后 3 轮**仍然报越界** ⇒ 阈值没有真的参与判定')
   }
 }
+
+/**
+ * ── SC-52 · **R-10：C-9 / C-10 恢复生产调用**（文件型引用）────────────────
+ *
+ * 病：`stageFileProblems` 此前全仓只有定义 + 机检直接调用 ⇒ 账本里写一个
+ * 不存在的 `stage_summary` / `task_brief` / `research_refs` 没有生产出口会报。
+ * 修：`stageFieldProblems(..., { exists })` 注入回调；server 的
+ * `stageHealthOfLedger` / `stageGateOfLedger` / `stageGateAtLedger` 提供真实 fs。
+ *
+ * ⚠ 三段自证：① 不注入 ⇒ 不跑（纯函数层不读盘）；② 注入 false ⇒ C-9/C-10 必红；
+ *   ③ 注入 true + server 真实文件 ⇒ 不红（⛔ 不是恒红）。
+ */
+{
+  const fs52 = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const tmp = fs52.mkdtempSync(join(tmpdir(), 'hob-sc52-'))
+  try {
+    fs52.mkdirSync(join(tmp, 'ledger', 'units'), { recursive: true })
+    fs52.mkdirSync(join(tmp, 'archive', 'ok'), { recursive: true })
+    fs52.writeFileSync(join(tmp, 'archive', 'ok', 'STAGE.md'), '# ok', 'utf8')
+    const chg = { id: 'CHG-F52', kind: 'change', status: 'settled', stage_summary: 'archive/nope/STAGE-2.md', research_refs: ['archive/nope/RESEARCH.md'] }
+    const tsk = { id: 'TSK-F52', kind: 'task', status: 'todo', task_brief: 'archive/nope/TASK.md' }
+    const pureOff = mod.stageFieldProblems([chg, tsk], [chg, tsk])
+    const pureBad = mod.stageFieldProblems([chg, tsk], [chg, tsk], { exists: () => false })
+    const pureGood = mod.stageFieldProblems([chg, tsk], [chg, tsk], { exists: () => true })
+    const p = []
+    if (pureOff.some((x) => x.rule === 'C-9' || x.rule === 'C-10')) p.push('未注入 exists 却跑了文件判定（纯函数层不该读盘）')
+    if (!pureBad.some((x) => x.rule === 'C-9' && String(x.why).includes('任务书'))) p.push('注入 exists=false 时任务书缺文件没有报 C-9')
+    if (!pureBad.some((x) => x.rule === 'C-10')) p.push('注入 exists=false 时研究引用缺文件没有报 C-10')
+    if (pureGood.some((x) => x.rule === 'C-9' || x.rule === 'C-10')) p.push('注入 exists=true 时仍报文件问题（判据恒红）')
+
+    /** ② server 出口：同一本账，文件缺失 ⇒ C-9/C-10 必须出现在 blockers；补上文件 ⇒ 不出现。 */
+    const writeIndex = (summary, research) => fs52.writeFileSync(join(tmp, 'ledger', 'units', 'index.toml'), [
+      '[[unit]]',
+      'id = "CHG-F52"',
+      'kind = "change"',
+      'status = "settled"',
+      'title = "文件引用"',
+      `stage_summary = "${summary}"`,
+      `research_refs = ["${research}"]`,
+      '',
+      '[[unit]]',
+      'id = "TSK-F52"',
+      'kind = "task"',
+      'status = "todo"',
+      'title = "任务书"',
+      `task_brief = "${summary}"`,
+      '',
+    ].join('\n'), 'utf8')
+    writeIndex('archive/nope/STAGE-2.md', 'archive/nope/RESEARCH.md')
+    const tools52 = await import(pathToFileURL(join(root, 'src', 'modules', 'tools.ts')).href)
+    const badHealth = tools52.stageHealthOfLedger(tmp)
+    if (!badHealth.blockers.some((x) => x.rule === 'C-9')) p.push('stageHealthOfLedger 未把缺文件的 C-9 算进 blockers（C-9 仍是零生产调用）')
+    if (!badHealth.blockers.some((x) => x.rule === 'C-10')) p.push('stageHealthOfLedger 未把缺文件的 C-10 算进 blockers（C-10 仍是零生产调用）')
+    /** ③ 作用域闸门也必须注入同一份 exists（否则派活路径仍看不到 C-9/C-10）。 */
+    const badGate = tools52.stageGateAtLedger(tmp, { action: 'write-forward', scope: { kind: 'task', id: 'TSK-F52' } })
+    if (!badGate.blockers.some((x) => x.rule === 'C-9')) p.push('stageGateAtLedger 没有把缺文件的 C-9 算进 blockers（派活路径仍未接线）')
+    if (badGate.returnStage !== 'plan') p.push('C-9/C-10 的最早失效阶段应为 plan，实测 ' + String(badGate.returnStage))
+    writeIndex('archive/ok/STAGE.md', 'archive/ok/STAGE.md')
+    const goodHealth = tools52.stageHealthOfLedger(tmp)
+    if (goodHealth.blockers.some((x) => x.rule === 'C-9' || x.rule === 'C-10')) p.push('文件都存在时 stageHealthOfLedger 仍报 C-9/C-10（误伤）')
+    if (p.length === 0) {
+      ok('SC-52 ✓ **R-10：C-9/C-10 接回生产**：不注入不跑（纯函数零 I/O）；注入 false ⇒ C-9/C-10 红；'
+        + 'server `stageHealthOfLedger` 对缺文件真报、补齐后不报（⚠ 三段都验，⛔ 不是恒红）')
+    } else for (const x of p) bad(`SC-52 · ${x}`)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+}
+
+/**
+ * ── SC-53 · **R-10：C-30 回炉轮数接回生产**（problems 作 blocker · undecidable 单列）──
+ */
+{
+  const t = {
+    id: 'TSK-SC53', kind: 'task', status: 'built', title: '回炉上限', revision: '1', pipeline_version: 'v3',
+    task_brief: 'archive/x/TASK.md', counterexamples: ['x'], stop_conditions: ['x'], return_to: 'back-to-task',
+  }
+  const mk = (n) => Array.from({ length: n }, (_, i) => ({
+    id: 'ACC-SC53-' + i, kind: 'acc', parent: 'TSK-SC53', status: 'send-back',
+    send_back_to: 'back-to-task', task_revision: '1', pipeline_version: 'v3', revision: '1',
+  }))
+  const through = mod.stageControlProblems([t, ...mk(3)])
+  const p = []
+  if (!through.some((x) => x.rule === 'C-30')) p.push('stageControlProblems 没有把 3 轮回炉的 C-30 算进 blocker（仍未接线）')
+  if (mod.stageControlProblems([t, ...mk(2)]).some((x) => x.rule === 'C-30')) p.push('2 轮就报 C-30（阈值错）')
+
+  const fs53 = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const tmp = fs53.mkdtempSync(join(tmpdir(), 'hob-sc53-'))
+  try {
+    fs53.mkdirSync(join(tmp, 'ledger', 'units'), { recursive: true })
+    const unit = (id, kind, extra) => ['[[unit]]', `id = "${id}"`, `kind = "${kind}"`, ...extra, ''].join('\n')
+    fs53.writeFileSync(join(tmp, 'ledger', 'units', 'index.toml'), [
+      unit('TSK-SC53', 'task', ['status = "built"', 'title = "回炉上限"', 'revision = "1"']),
+      unit('ACC-SC53-0', 'acc', ['status = "send-back"', 'parent = "TSK-SC53"', 'task_revision = "1"']),
+      unit('ACC-SC53-1', 'acc', ['status = "send-back"', 'parent = "TSK-SC53"', 'task_revision = "1"']),
+      unit('ACC-SC53-2', 'acc', ['status = "send-back"', 'parent = "TSK-SC53"', 'task_revision = "1"']),
+      unit('TSK-U53', 'task', ['status = "built"', 'title = "判不出"']),
+      unit('ACC-U53', 'acc', ['status = "send-back"', 'parent = "TSK-U53"']),
+    ].join(''), 'utf8')
+    const tools53 = await import(pathToFileURL(join(root, 'src', 'modules', 'tools.ts')).href)
+    const health = tools53.stageHealthOfLedger(tmp)
+    if (!health.blockers.some((x) => x.rule === 'C-30')) p.push('stageHealthOfLedger 没有把 C-30 算进 blockers')
+    if (!Array.isArray(health.undecidable) || !health.undecidable.includes('TSK-U53')) {
+      p.push('stageHealthOfLedger 没有单列回炉轮数判不出的 task（undecidable=' + JSON.stringify(health.undecidable) + '）')
+    }
+    if (health.undecidable.includes('TSK-SC53')) p.push('可判的 task 被误列进 undecidable')
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+  if (p.length === 0) {
+    ok('SC-53 ✓ **R-10：C-30 接回生产**：stageControlProblems 把 3 轮回炉作 blocker；'
+      + 'stageHealthOfLedger 同样报 C-30，并把「父任务缺 revision」单列 undecidable（⛔ 不静默当 0 轮）')
+  } else for (const x of p) bad(`SC-53 · ${x}`)
+}
+
+/**
+ * ── SC-54 · **R-10：returnStageOf 不再是零调用**（evaluateGate 输出 + 生产话术消费）──
+ */
+{
+  const units = [
+    { id: 'R-A54', kind: 'req', status: 'agreed', clarify_examples: ['例子'], acceptance_criteria: ['点保存出现提示'] },
+    { id: 'CHG-A54', kind: 'change', status: 'settled', parent: 'R-A54', req_ids: ['R-A54'], path_options: ['A', 'B'], path_tradeoffs: ['A 快', 'B 稳'], path_decision: '选 A', requirement_coverage: ['R-A54 → 提示'] },
+    { id: 'TSK-A54', kind: 'task', status: 'todo', parent: 'CHG-A54', task_brief: 'archive/x/T54.md', counterexamples: ['x'], stop_conditions: ['x'], return_to: 'back-to-plan' },
+    { id: 'R-B54', kind: 'req', status: 'agreed' },
+    { id: 'CHG-B54', kind: 'change', status: 'settled', parent: 'R-B54', req_ids: ['R-B54'], path_options: ['A', 'B'], path_tradeoffs: ['A 快', 'B 稳'], path_decision: '选 A', requirement_coverage: ['R-B54 → 某处'] },
+    { id: 'TSK-B54', kind: 'task', status: 'todo', parent: 'CHG-B54', task_brief: 'archive/x/T54.md', counterexamples: ['x'], stop_conditions: ['x'], return_to: 'back-to-requirement' },
+  ]
+  const clean = mod.evaluateGate({ action: 'write-forward', scope: { kind: 'task', id: 'TSK-A54' }, units })
+  const dirty = mod.evaluateGate({ action: 'write-forward', scope: { kind: 'task', id: 'TSK-B54' }, units })
+  const p = []
+  if (clean.decision !== 'go' || clean.returnStage !== undefined) p.push('干净作用域不该给 returnStage（实测 ' + JSON.stringify({ decision: clean.decision, returnStage: clean.returnStage }) + '）')
+  if (dirty.decision !== 'return') p.push('B 链应 return，实测 ' + dirty.decision)
+  if (dirty.returnStage !== 'requirements') p.push('B 链最早失效阶段应为 requirements（C-1 缺例子/验收条件），实测 ' + String(dirty.returnStage))
+  const tools54 = await import(pathToFileURL(join(root, 'src', 'modules', 'tools.ts')).href)
+  const msg = tools54.gateMessageOf(dirty) ?? ''
+  if (!msg.includes('最早失效阶段') || !msg.includes('需求规格')) p.push('gateMessageOf 没有消费 returnStage（拒绝话术看不出该退回哪一步）：' + msg.slice(0, 120))
+  if (p.length === 0) {
+    ok('SC-54 ✓ **R-10：returnStageOf 有生产调用**：evaluateGate 对 return 输出 returnStage=requirements，'
+      + '且 gateMessageOf 把它渲染进拒绝话术；干净作用域不输出（⛔ 不猜）')
+  } else for (const x of p) bad(`SC-54 · ${x}`)
+}
+
+/**
+ * ── SC-55 · **D2 负向对拍四件套**：假 waived / basis-only / 假引用 / acceptance_ids 变更 ──
+ *
+ * ⚠ 这四类都是"看起来有证据、实际不可复核"的形态；正向对照必须同时在场
+ *   （否则判据恒红也能过）。
+ */
+{
+  const t55 = { id: 'TSK-SC55', kind: 'task', status: 'built', built_by: 'session-dev' }
+  const evd55 = { id: 'EVD-SC55', kind: 'evidence', status: 'recorded', title: '读数', reading: 'exit 0' }
+  const verBase = {
+    id: 'VER-SC55', kind: 'verification', status: 'pass', parent: 'TSK-SC55',
+    verifier: 'session-v', verification_session: 'session-v', verified_at: '2026-12-19T00:00:00Z',
+    criteria_refs: ['AC-1'], basis: ['EVD-SC55'], evidence_refs: ['EVD-SC55'],
+  }
+  const p = []
+  /** ① 假 waived：三件套缺 waiver_reason ⇒ C-26 点名缺哪一项。 */
+  const fakeWaived = mod.verificationProblems({ ...verBase, status: 'waived', waiver_source: '用户口头同意', waived_by: 'user' }, [t55, evd55])
+  if (!fakeWaived.some((x) => x.rule === 'C-26' && String(x.why).includes('waiver_reason'))) p.push('缺 waiver_reason 的 waived 没有被 C-26 点名')
+  const goodWaived = mod.verificationProblems({ ...verBase, status: 'waived', waiver_source: '用户口头同意', waived_by: 'user', waiver_reason: '环境无可用真机' }, [t55, evd55])
+  if (goodWaived.some((x) => x.rule === 'C-26')) p.push('三件套齐全的 waived 被误判（判据恒红）')
+  /**
+   * ── V-01（2026-12-20）：合法 waived **无 basis / evidence** 也必须放行 ──
+   *   改前 SC-55 的 goodWaived 带 basis/evidence，属假绿；这里显式打掉证据再断言。
+   */
+  const bareWaived = mod.verificationProblems({ ...verBase, status: 'waived', basis: [], evidence_refs: [], waiver_source: '用户口头同意', waived_by: 'user', waiver_reason: '环境无可用真机' }, [t55, evd55])
+  if (bareWaived.length > 0) p.push('三件套齐全但无 basis/evidence 的 waived 被误判：' + JSON.stringify(bareWaived))
+  const noWaivedBy = mod.verificationProblems({ ...verBase, status: 'waived', basis: [], evidence_refs: [], waiver_source: '用户口头同意', waiver_reason: '环境无可用真机' }, [t55, evd55])
+  if (!noWaivedBy.some((x) => x.rule === 'C-26' && String(x.why).includes('waived_by'))) p.push('缺 waived_by 的 waived 没有被 C-26 点名')
+  /** ② basis-only：只有自由文本、没有可复核引用 ⇒ C-25。 */
+  const basisOnly = mod.verificationProblems({ ...verBase, basis: ['我检查过了'], evidence_refs: [] }, [t55, evd55])
+  if (!basisOnly.some((x) => x.rule === 'C-25' && String(x.why).includes('自由文本'))) p.push('basis 只有自由文本没有被 C-25 判为不可复核')
+  /** ③ 假引用：EVD- 编号指向不存在的单元 ⇒ C-25 / C-7 都必红。 */
+  const fakeRef = mod.verificationProblems({ ...verBase, basis: ['EVD-NOT-EXIST'], evidence_refs: ['EVD-NOT-EXIST'] }, [t55, evd55])
+  if (!fakeRef.some((x) => x.rule === 'C-25' && String(x.why).includes('不存在'))) p.push('verification 的假引用没有被 C-25 拦住')
+  const acc55 = {
+    id: 'ACC-SC55', kind: 'acc', status: 'pass', parent: 'TSK-SC55', actor: 'session-a',
+    acceptance_session: 'session-a', product_confirmation: 'ok', verification_refs: ['EVD-NOT-EXIST'],
+    example_results: ['EX-1 | pass | EVD-SC55 | ok'],
+  }
+  const fakeAccRef = mod.acceptanceProblems(acc55, [t55, evd55])
+  if (!fakeAccRef.some((x) => x.rule === 'C-7' && String(x.why).includes('不存在'))) p.push('acceptance 的 verification_refs 假引用没有被 C-7 拦住')
+  /** 正向：真实 EVD 在场 ⇒ verification / acceptance 都不报假引用。 */
+  const goodVer = mod.verificationProblems(verBase, [t55, evd55])
+  if (goodVer.some((x) => x.rule === 'C-25')) p.push('真实 EVD 在场时 verification 仍报 C-25（误伤）：' + JSON.stringify(goodVer))
+  const goodAcc = mod.acceptanceProblems({ ...acc55, verification_refs: ['EVD-SC55'] }, [t55, evd55])
+  if (goodAcc.some((x) => x.rule === 'C-7')) p.push('真实 EVD 在场时 acceptance 仍报 C-7（误伤）：' + JSON.stringify(goodAcc))
+  if (p.length === 0) {
+    ok('SC-55 ✓ **D2 四类负向对拍**：假 waived（缺 waiver_reason）/ basis-only（自由文本）/ 假引用（EVD 不存在）/'
+      + ' acceptance_ids 变更（见 check:pipeline PIPE-40）各自开火；真实证据 / 三件套齐全的 waived 不误伤')
+  } else for (const x of p) bad(`SC-55 · ${x}`)
+}
+
+/**
+ * ── SC-56 · **R-09 / R-11：waived 能过 G4、缺字段拒绝并点名；假引用一条都不许混过**（G4 集成）──
+ *
+ * SC-55 只证判据函数本身；本条证 `pipelineViewOf` 真的把结论接到 G4 上：
+ *   · waived 三件套齐全、**无 basis / evidence** ⇒ 阶段 5 completed、进入 G5（V-01 靶子）；
+ *   · 缺 waiver_source / waived_by / waiver_reason ⇒ 停在 G4，且 blockedBy 点名缺哪一项；
+ *   · pass 带一条真 EVD + 一条假 EVD ⇒ verificationReady 拒绝（⛔ 不是"有一条真的就算"）。
+ */
+{
+  const pv56 = await import(pathToFileURL(join(root, 'src', 'shared', 'pipeline-view.ts')).href)
+  const pi56 = await import(pathToFileURL(join(root, 'src', 'shared', 'pipeline.ts')).href)
+  const rp56 = await import(pathToFileURL(join(root, 'src', 'shared', 'risk-policy.ts')).href)
+  const dims56 = ['scope=local', 'severity=negligible', 'reversibility=easy', 'detectability=automatic', 'uncertainty=known', 'changeSurface=one-point', 'dependencies=independent', 'verificationMaturity=proven', 'recoveryTime=minutes', 'exposure=internal']
+  const req56 = { id: 'R-SC56', kind: 'req', status: 'agreed', title: '需求', pipeline_version: 'v3', revision: '1', spec: '规格', acceptance_criteria: ['AC-1: 可打开'], clarify_examples: ['例子'] }
+  const plan56 = { id: 'CHG-SC56', kind: 'change', status: 'settled', title: '方案', pipeline_version: 'v3', revision: '1', path_options: ['A'], path_tradeoffs: ['A'], path_decision: 'A', requirement_coverage: ['R-SC56: 覆盖'], req_ids: ['R-SC56'], delivery_scope: 'internal', risk_tier: 'low', risk_rule_version: 'v1', risk_dimensions: dims56, risk_assessed_at: '2026-01-01T00:00:00Z', risk_assessed_by: 'Hob', risk_binding_version: '1', risk_assessment_ref: 'RSK-SC56', reviewer: '' }
+  plan56.risk_inputs_digest = rp56.riskAssessmentOf(rp56.riskFactsOf(plan56)).inputsDigest
+  plan56.risk_binding_digest = pi56.riskBindingDigestOf(plan56, [req56, plan56])
+  const task56 = { id: 'TSK-SC56', kind: 'task', status: 'built', title: '任务', parent: plan56.id, pipeline_version: 'v3', revision: '1', task_brief: 'archive/x/T56.md', counterexamples: ['x'], stop_conditions: ['x'], return_to: 'back-to-plan', acceptance_criteria_refs: ['AC-1'], task_risk: 'low', risk_reasons: [], scope_paths: ['src/a.ts'], built_by: 'dev' }
+  const run56 = { id: 'RUN-SC56', kind: 'run', status: 'returned', title: '执行', parent: task56.id, pipeline_version: 'v3', revision: '1', task_revision: '1', progress_refs: ['EVD-SC56'], built_by: 'dev' }
+  const evd56 = { id: 'EVD-SC56', kind: 'evidence', status: 'recorded', title: '证据', reading: '命令通过', evidence_kind: 'command', command: 'npm test', exit_code: '0' }
+  /** ⚠ V-01：合法 waived **不带 basis/evidence** —— 不能再用带证据的夹具证明 G4 放行（那是假绿）。 */
+  const ver56 = { id: 'VER-SC56', kind: 'verification', status: 'waived', title: '豁免验证', parent: task56.id, pipeline_version: 'v3', revision: '1', task_revision: '1', verifier: 'qa', verification_session: 'sess-qa', verified_at: '2026-01-02T00:00:00Z', criteria_refs: ['AC-1'], waiver_source: '用户批准豁免', waived_by: 'user', waiver_reason: '环境无可用真机' }
+  const dec56 = (artifact, stage) => ({ id: 'DEC-' + artifact.id + '-SC56', kind: 'decision', status: 'active', title: '批准 ' + artifact.id, decision_kind: 'stage-approval', approval_stage: stage, artifact_id: artifact.id, artifact_revision: artifact.revision, artifact_digest: pi56.artifactDigestOf(artifact), approval_scope_digest: pi56.approvalScopeDigestOf(artifact), decision: 'approve', selected_option: 'A', decided_by: 'user', decided_at: '2026-01-01T00:00:00Z', source: '用户说批准 ' + artifact.id })
+  const base56 = [req56, plan56, task56, run56, evd56, dec56(req56, 'requirements'), dec56(plan56, 'plan')]
+  const p = []
+  const okView = pv56.pipelineViewOf(req56, [...base56, ver56])
+  if (okView.activeStage !== 6 || okView.gate !== 'G5-acceptance') {
+    p.push('三件套齐全但无 basis/evidence 的 waived 没有通过 G4：' + okView.activeStage + '/' + okView.gate + ' blockedBy=' + JSON.stringify(okView.blockedBy))
+  }
+  const noBy = pv56.pipelineViewOf(req56, [...base56, { ...ver56, waived_by: '' }])
+  if (noBy.activeStage !== 5 || noBy.gate !== 'G4-verification') p.push('缺 waived_by 的 waived 没有停在 G4：' + noBy.activeStage + '/' + noBy.gate)
+  if (!noBy.blockedBy.some((x) => x.includes('waived_by'))) p.push('缺 waived_by 没有被 blockedBy 点名：' + JSON.stringify(noBy.blockedBy))
+  const noSource = pv56.pipelineViewOf(req56, [...base56, { ...ver56, waiver_source: '' }])
+  if (noSource.activeStage !== 5 || noSource.gate !== 'G4-verification') p.push('缺 waiver_source 的 waived 没有停在 G4：' + noSource.activeStage + '/' + noSource.gate)
+  if (!noSource.blockedBy.some((x) => x.includes('waiver_source'))) p.push('缺 waiver_source 没有被 blockedBy 点名：' + JSON.stringify(noSource.blockedBy))
+  const noReason = pv56.pipelineViewOf(req56, [...base56, { ...ver56, waiver_reason: '' }])
+  if (noReason.activeStage !== 5 || noReason.gate !== 'G4-verification') p.push('缺 waiver_reason 的 waived 没有停在 G4：' + noReason.activeStage + '/' + noReason.gate)
+  if (!noReason.blockedBy.some((x) => x.includes('waiver_reason'))) p.push('缺 waiver_reason 没有被 blockedBy 点名：' + JSON.stringify(noReason.blockedBy))
+  const fakeRef = pv56.pipelineViewOf(req56, [...base56, { ...ver56, status: 'pass', waiver_source: '', waived_by: '', waiver_reason: '', basis: ['EVD-SC56', 'EVD-SC56-FAKE'], evidence_refs: ['EVD-SC56', 'EVD-SC56-FAKE'] }])
+  if (fakeRef.activeStage !== 5 || fakeRef.gate !== 'G4-verification') p.push('真引用里混一条假引用仍通过 G4：' + fakeRef.activeStage + '/' + fakeRef.gate)
+  if (!fakeRef.blockedBy.some((x) => x.includes('EVD-SC56-FAKE'))) p.push('假引用 EVD-SC56-FAKE 没有被 blockedBy 点名：' + JSON.stringify(fakeRef.blockedBy))
+  if (p.length === 0) {
+    ok('SC-56 ✓ **R-09 / R-11（G4 集成）**：三件套齐全且**无 basis/evidence** 的 waived 通过 G4 进入 G5；缺 waiver_source / waived_by / waiver_reason 停在 G4 且 blockedBy 点名；pass 里混一条假 EVD 被 verificationReady 拒绝（⛔ 不是"有一条真的就算"）')
+  } else for (const x of p) bad('SC-56 · ' + x)
+}
+
 
 console.log(`处级口径：查了 ${pass + fail} 处 · 过了 ${pass} 处${fail > 0 ? ` · 没过 ${fail} 处` : ''} · **跳过 0 处**`)
 console.log('')

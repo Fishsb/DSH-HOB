@@ -129,6 +129,133 @@ export function f10ProbsOf(prefixText, personaText, wf) {
   return out
 }
 
+/** 「简要说明」四个块集的名字与固定顺序（⚠ 唯一口径见 `workflow.toml` 的 `[[reply]]`）。 */
+export const REPLY_BLOCK_SETS = ['report', 'decide', 'talk', 'gate']
+
+/**
+ * 解析 `workflow.toml` `[[reply]]` 里 `blocks` 字段的块集定义。
+ *
+ * 形态：`report：这轮结论 · 项目位置 · …；decide：…；talk：…；gate：…`
+ *
+ * @param {string} value - `blocks` 字段原文
+ * @returns {{name:string, blocks:string[]}[]}
+ */
+export function parseReplyBlockSets(value) {
+  const out = []
+  for (const seg of String(value ?? '').split('；')) {
+    const at = seg.indexOf('：')
+    if (at < 0) continue
+    const name = seg.slice(0, at).trim().replace(/`/g, '')
+    const blocks = seg.slice(at + 1).split(' · ').map((x) => x.trim()).filter((x) => x !== '')
+    if (name !== '' && blocks.length > 0) out.push({ name, blocks })
+  }
+  return out
+}
+
+/** 解析 `spec/reply.md` 的「块集 / 什么时候用 / 块（按此顺序）」表。 */
+export function parseSpecReplyBlockSets(specText) {
+  const lines = String(specText ?? '').split('\n')
+  const head = lines.findIndex((l) => /^\|\s*块集\s*\|\s*什么时候用\s*\|\s*块（按此顺序）\s*\|$/.test(l.trim()))
+  if (head < 0) return []
+  const out = []
+  for (let i = head + 2; i < lines.length; i++) {
+    const line = lines[i].trim()
+    if (line === '' || !line.startsWith('|')) break
+    const m = /^\|\s*`([a-z]+)`\s*\|.*\|\s*([^|]+?)\s*\|$/.exec(line)
+    if (m === null) continue
+    out.push({ name: m[1], blocks: m[2].split(' · ').map((x) => x.trim()).filter((x) => x !== '') })
+  }
+  return out
+}
+
+/** 解析 `prefix` 正文里的「- `report` (…): 块 / 块 / …」块集列表。 */
+export function parsePrefixReplyBlockSets(prefixText) {
+  const out = []
+  for (const raw of String(prefixText ?? '').split('\n')) {
+    const m = /^-\s*`([a-z]+)`\s*\([^)]*\):\s*(.+)$/.exec(raw.trim())
+    if (m === null) continue
+    out.push({ name: m[1], blocks: m[2].split(' / ').map((x) => x.trim()).filter((x) => x !== '') })
+  }
+  return out
+}
+
+/**
+ * **F14 的块集判定核心**（三处互核 + 顺序 + 阶段读数）。
+ *
+ * ⚠ 抽成纯函数是为了让负向对拍**真的喂坏夹具跑一遍**，⛔ 不是"照理说会红"。
+ *
+ * @param {Record<string,any>} wf - `workflow.toml` 解析结果
+ * @param {string} specText - `spec/reply.md` 全文
+ * @param {string} prefixText - 运行时 `prefix` 正文
+ * @returns {string[]} 失败项（空数组 = 全绿）
+ */
+export function replyBlockSetProblems(wf, specText, prefixText) {
+  const problems = []
+  const brief = (wf?.reply ?? []).find((r) => String(r.id ?? '') === 'brief-only')
+  if (brief === undefined) {
+    problems.push('`[[reply]]` 里找不到 `id = "brief-only"` 的块集定义 ⇒ F14 的块集互核没有基准')
+    return problems
+  }
+  const canon = parseReplyBlockSets(brief.blocks)
+  const canonNames = canon.map((x) => x.name)
+  if (JSON.stringify(canonNames) !== JSON.stringify(REPLY_BLOCK_SETS)) {
+    problems.push(`workflow.toml \`brief-only.blocks\` 的块集名/顺序 = ${JSON.stringify(canonNames)}，`
+      + `应恰好是 ${JSON.stringify(REPLY_BLOCK_SETS)}`)
+  }
+  const specSets = parseSpecReplyBlockSets(specText)
+  const prefixSets = parsePrefixReplyBlockSets(prefixText)
+  const checkFace = (face, got) => {
+    if (got.length === 0) {
+      problems.push(`\`${face}\` 里一个块集都没解析到 ⇒ 互核没有对象（⛔ 不按通过处理）`)
+      return
+    }
+    if (JSON.stringify(got.map((x) => x.name)) !== JSON.stringify(canonNames)) {
+      problems.push(`\`${face}\` 的块集名/顺序 = ${JSON.stringify(got.map((x) => x.name))}，`
+        + `与 workflow.toml 的 ${JSON.stringify(canonNames)} 不一致`)
+    }
+    for (const set of canon) {
+      const hit = got.find((x) => x.name === set.name)
+      if (hit === undefined) continue
+      if (JSON.stringify(hit.blocks) !== JSON.stringify(set.blocks)) {
+        problems.push(`\`${face}\` 的 \`${set.name}\` 块 = ${JSON.stringify(hit.blocks)}，`
+          + `与 workflow.toml 的 ${JSON.stringify(set.blocks)} 不一致`)
+      }
+    }
+  }
+  checkFace('spec/reply.md', specSets)
+  checkFace('prefix 正文', prefixSets)
+  /** 两个形态条目引用块集时也必须对得上（两段式 → report；gate 形态 → gate）。 */
+  const byId = new Map((wf?.reply ?? []).map((r) => [String(r.id ?? ''), r]))
+  for (const [id, setName] of [['two-part', 'report'], ['gate', 'gate']]) {
+    const entry = byId.get(id)
+    const set = canon.find((x) => x.name === setName)
+    if (entry === undefined || set === undefined) {
+      problems.push(`\`[[reply]]\` 的 \`${id}\` 或其块集 \`${setName}\` 缺失`)
+      continue
+    }
+    const blocks = String(entry.blocks ?? '').split(' · ').map((x) => x.trim()).filter((x) => x !== '')
+    if (JSON.stringify(blocks) !== JSON.stringify(set.blocks)) {
+      problems.push(`\`[[reply]]\` 的 \`${id}.blocks\` = ${JSON.stringify(blocks)}，`
+        + `与 \`${setName}\` 块集 ${JSON.stringify(set.blocks)} 不一致`)
+    }
+  }
+  /** 当前阶段读数：四字段 + 业务阶段 1..6 + G6 收口门（⛔ 不再把交付收口说成第七步）。 */
+  const STAGE_LINE = '当前：第 N 步 · <步名> · <状态> · <一句话对象或动作>'
+  const flatSpec = String(specText ?? '').replace(/\s+/g, ' ')
+  const flatPrefix = String(prefixText ?? '').replace(/\s+/g, ' ')
+  for (const [face, text] of [['spec/reply.md', flatSpec], ['prefix 正文', flatPrefix]]) {
+    if (!text.includes(STAGE_LINE)) problems.push(`\`${face}\` 的阶段读数不是四字段「${STAGE_LINE}」`)
+    if (/(^|[^A-Za-z])seven\s+steps/i.test(text) || text.includes('七个步骤')) {
+      problems.push(`\`${face}\` 仍把阶段写成 seven steps / 七个步骤 ⇒ 与「业务阶段 1..6 + G6 收口门」不一致`)
+    }
+  }
+  if (!flatSpec.includes('业务阶段 1..6')) problems.push('`spec/reply.md` 缺「业务阶段 1..6」口径')
+  if (!flatSpec.includes('G6 收口门')) problems.push('`spec/reply.md` 缺「G6 收口门」口径')
+  if (!flatPrefix.includes('business stages 1..6')) problems.push('`prefix` 正文缺「business stages 1..6」口径')
+  if (!flatPrefix.includes('G6 收口门')) problems.push('`prefix` 正文缺「G6 收口门」口径')
+  return problems
+}
+
 /**
  * **F1 的判定核心**（⚠ 顶层纯函数：F1 本体与 N-F1b/N-F1c/N-F1d **共用这一份**）。
  *
@@ -495,6 +622,10 @@ try {
    *   ① 三个形态 id 在 ② 与 ③ 里**都出现**（改名只改一处 ⇒ 另一处变成孤儿）；
    *   ② ② 里每个 id 都带**输出形状**与 **⛔ 禁止项**两列（人读版不能只剩一句"派了/没派"）；
    *   ③ ③ 里必须有**问句轮的第一句判据**与**四块不出现**这两条硬话（它们是最容易丢的两条）。
+   *   ④ 四个块集 `report / decide / talk / gate` 的**名字、顺序、每套的块**在三处（机读源 /
+   *      `spec/reply.md` 的表 / `prefix` 列表）逐项相等 —— 块集名或顺序只改一处 ⇒ 必红；
+   *   ⑤ 当前阶段读数**四字段**（`第 N 步 · 步名 · 状态 · 对象或动作`），且业务阶段 = 1..6 +
+   *      `G6 收口门`（⛔ `交付收口` 不再是第 7 步）。
    */
   {
     const problems = []
@@ -533,6 +664,21 @@ try {
         problems.push('prefix 正文缺「问句轮四块不出现」这条硬话')
       }
     }
+    /** ④⑤ 块集名/顺序/每套块 + 当前阶段四字段/1..6+G6 —— 三处互核（抽成纯函数供负向对拍）。 */
+    if (wf !== null && specText !== '' && prefixText !== '') {
+      problems.push(...replyBlockSetProblems(wf, specText, prefixText))
+      const brokenPrefix = prefixText.replace(/^- `gate`.*$/m, '')
+      const brokenSpec = specText.replace('当前：第 N 步 · <步名> · <状态> · <一句话对象或动作>', '当前：第 N 步 · <步名> · <对象或动作>')
+      const negPrefix = replyBlockSetProblems(wf, specText, brokenPrefix)
+      const negSpec = replyBlockSetProblems(wf, brokenSpec, prefixText)
+      const negBites = negPrefix.some((x) => x.includes('gate') || x.includes('块集名'))
+        && negSpec.some((x) => x.includes('四字段'))
+      if (!negBites) {
+        bad('N-F14 · 负向对拍**没咬住**：去掉 prefix 的 gate 行 / 把 spec 阶段读数改回三字段，判据仍不红')
+      } else {
+        ok('N-F14 ✓ 负向对拍（去掉 prefix 的 `gate` 行 ⇒ 块集名/顺序必红；把 spec 阶段读数改回三字段 ⇒ 四字段必红）')
+      }
+    }
     const riskSpec = (() => {
       try { return readFileSync(join(PRESET_DIR, 'spec', 'risk-policy.md'), 'utf8') } catch { return '' }
     })()
@@ -544,6 +690,8 @@ try {
     }
     if (problems.length === 0) {
       ok(`F14 ✓ 回复契约**三处互核**：${replyIds.join(' / ')} 在 机读源 / spec/reply.md / prefix 正文 **都出现**`
+        + ' · 四个块集（report / decide / talk / gate）名字、顺序与每套块三处相等'
+        + ' · 当前阶段四字段（业务阶段 1..6 + G6 收口门）与运行时一致'
         + ' · 人读版带输出形状与禁止项两列 · 运行时含问句轮两条硬话 · 风险策略文档在位')
     } else for (const x of problems) bad(`F14 · ${x}`)
   }

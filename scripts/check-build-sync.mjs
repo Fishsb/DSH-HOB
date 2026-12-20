@@ -185,6 +185,7 @@ const productOf = (srcFile) => {
  */
 const CLIENT_DIR = join(SRC_DIR, 'client')
 const CLIENT_PRODUCT = join(LIB_DIR, 'client.js')
+const CLIENT_CSS = join(LIB_DIR, 'client.css')
 const isClientSrc = (f) => relative(SRC_DIR, f).split(/[\\/]/)[0] === 'client'
 
 // ══════════════════════════════════════════════════════════════════════
@@ -907,6 +908,22 @@ if (clientSrcs.length === 0) {
     + `（${new Date(clientProductMtime).toISOString()}）`
     + ' ⚠ **边界**：单体产物无逐文件对应关系 ⇒ 本判据只回答"树里有没有比产物新的源"，'
     + '**答不了"是哪一份"**；⚠ 若某份 client 源的 mtime 被回拨到产物之前，**仍可能漏**')
+}
+/**
+ * 面 ②（client 样式）：`client.css` 是 `client.js` 的从属产物，必须与它同批新鲜。
+ * 旧产物会被 `LEGIT_NO_SOURCE` 当成合法从属件放行 —— 这正是审计 R-17 的盲区。
+ */
+const clientCssExists = existsSync(CLIENT_CSS)
+const clientCssMtime = clientCssExists ? statSync(CLIENT_CSS).mtimeMs : null
+if (clientCssExists && clientProductMtime !== null && clientCssMtime !== null && clientCssMtime < clientProductMtime - 1000) {
+  lag.push(`✗ 面 ②（client 样式）：\`lib/client.css\` 比 \`lib/client.js\` 旧`
+    + `（css ${new Date(clientCssMtime).toISOString()} < js ${new Date(clientProductMtime).toISOString()}）`
+    + ' ⇒ ⚠ 跑一次 `npm run build`（R-17：旧 CSS 不得被白名单静默放行）')
+  lagBlocking.push('client-css-stale')
+} else if (clientCssExists) {
+  notes.push('✓ 面 ②（client 样式）：`lib/client.css` 与 `lib/client.js` 同批（mtime 不早于产物）')
+} else {
+  notes.push('· 面 ②（client 样式）：`lib/client.css` 不在（若本次构建未产出样式则正常；否则跑 `npm run build`）')
 }
 /**
  * ⚠ 骨架派生件（`src/server/skeleton-manifest.ts`）**已于 2026-10-25 `UD-159` B 步退役**

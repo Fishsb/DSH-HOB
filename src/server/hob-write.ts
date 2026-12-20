@@ -390,6 +390,10 @@ export type RefuseReason =
   | 'ledger-unit-unreadable'
   | 'ledger-duplicate-id'
   | 'ledger-structure-invalid'
+  /** **R-01**：普通 `write_hob` 不得写 `decision_kind=stage-approval`；批准只能走专用工具。 */
+  | 'approval-decision-forbidden'
+  /** **R-05**：`ledger/units/` 下的平铺文件名必须匹配读面 `^unit-[^/]+\.toml$` 或 `index.toml`。 */
+  | 'ledger-units-name-invalid'
   /**
    * **`ledger/units/` 下出现子目录**（R-19）。
    *
@@ -490,7 +494,7 @@ export interface WriteHobResult {
    *
    * ⚠ ⚠ **为什么⛔ 不能直接把它变成拒绝**（本单实测的结论，见报告 §3.3）：
    *   ① **"首次为一个新工作区建账本"是正当路径**，而它由**人工**做
-   *      （`.hob/INIT.md` §3.1 的 `mkdir -p "$NEW"/{…}` + `cp` 模板）；
+   *      （`kit/INIT.md` §3.1 的 `mkdir -p "$NEW"/{…}` + `cp` 模板）；
    *   ② ⚠ **"正当新建"与"够不到而误建"在本函数里区分不了** ——
    *      两者都是"账本根不存在 + 有人来写"（⚠ 本函数**看不到**调用方是谁、意图是什么）。
    *   ⇒ ⚠ 按作业书 §3③ 的明令：**只报读数 + 登记，⛔ 不硬改**。
@@ -526,6 +530,14 @@ export interface WriteHobOptions {
    *   `decided_by="user"` 的 decision 单元（端到端已实测）。
    */
   allowApprovalShard?: boolean
+  /**
+   * **禁止写 stage-approval 决定**（R-01 · 2026-12-19）。
+   *
+   * ⚠ 只有 `write_hob` 工具传 `true`；`hob_pipeline_approve` 与内部工作流写入不走这个开关。
+   * 语义：外部模型写入口**任何路径**都不得出现 `decision_kind=stage-approval`；
+   *   否则写成任意 `unit-*.toml` 都能被 `approvalDecisionsOf` 当成用户批准。
+   */
+  forbidApprovalDecision?: boolean
 }
 
 export interface WriteHobInput {
@@ -902,14 +914,29 @@ function checkWhitelist(file: string, mode: 'append' | 'overwrite', allowApprova
        * ⛔ 不要为了「支持分子目录」而放宽这里 —— 读侧不认，放宽只会重新制造幽灵单元。
        */
       const sub = (ln[2] ?? '')
-      if (ln[1] === 'units' && sub.includes('/')) {
-        return refuse(
-          file,
-          'ledger-units-nested-denied',
-          '拒绝：ledger/units/ 下不允许子目录（你给的是 ' + file + '）。'
-            + '\n      ⇒ 单元分片只能是 ledger/units/unit-<名>.toml 或 ledger/units/index.toml；'
-            + '\n      ⇒ 子目录里的文件**任何读取面都看不见**（读侧只认 ^unit-[^/]+\\.toml$）⇒ 会被静默吞掉。',
-        )
+      if (ln[1] === 'units') {
+        if (sub.includes('/')) {
+          return refuse(
+            file,
+            'ledger-units-nested-denied',
+            '拒绝：ledger/units/ 下不允许子目录（你给的是 ' + file + '）。'
+              + '\n      ⇒ 单元分片只能是 ledger/units/unit-<名>.toml 或 ledger/units/index.toml；'
+              + '\n      ⇒ 子目录里的文件**任何读取面都看不见**（读侧只认 ^unit-[^/]+\\.toml$）⇒ 会被静默吞掉。',
+          )
+        }
+        /**
+         * **R-05：写面必须与读面同口径。**
+         * 读面只认 `index.toml` 与 `^unit-[^/]+\.toml$`；任何其它平铺名字写进去
+         * 都会 `ok:true` 但所有读面看不见（审计探针 `writeOk=true / readUnits=[]`）。
+         */
+        if (sub !== 'index.toml' && !/^unit-[^/]+\.toml$/.test(sub)) {
+          return refuse(
+            file,
+            'ledger-units-name-invalid',
+            '拒绝：`ledger/units/` 只允许 `index.toml` 或 `unit-<名>.toml`（你给的是 ' + file + '）。'
+              + '\n      ⇒ 其它名字写进去后**所有读取面都看不见**（读侧只认 `index.toml` 与 `^unit-[^/]+\\.toml$`）。',
+          )
+        }
       }
       return null
     }
@@ -1150,6 +1177,7 @@ function checkLedgerUnitWrite(
   file: string,
   content: string,
   mode: string,
+  forbidApprovalDecision = false,
 ): WriteHobResult | null {
   if (!file.startsWith('ledger/units/') || file.endsWith('.md') || !file.endsWith('.toml')) return null
   let incoming: Array<Record<string, unknown>>
@@ -1162,6 +1190,27 @@ function checkLedgerUnitWrite(
       `拒绝：新内容不是现行 \`[[unit]]\` TOML 子集：${String((e as Error)?.message ?? e)}`
         + '\n  ⇒ 先按现行索引格式改正，再提交。',
     )
+  }
+  /**
+   * **R-01：批准决定只能由专用工具写入**（2026-12-19）。
+   *
+   * `APPROVAL_ONLY_SHARDS` 只钉住严格路径；`approvalDecisionsOf` 却扫全账本所有
+   * `decision_kind=stage-approval` 单元 ⇒ 写成任意 `ledger/units/unit-*.toml` 一样能伪造
+   * 「用户已批准」。这里按**内容**再收一道：`write_hob` 传入
+   * `WriteHobOptions.forbidApprovalDecision` 时一律拒绝；内部专用写入
+   * （`hob_pipeline_approve` / 工作流投影）不走这个开关。
+   */
+  if (forbidApprovalDecision) {
+    const forged = incoming.find((u) => String(u.kind) === 'decision' && String(u.decision_kind) === 'stage-approval')
+    if (forged !== undefined) {
+      return refuse(
+        file,
+        'approval-decision-forbidden',
+        `拒绝：${String(forged.id ?? '(decision)')} 是 stage-approval 批准决定，\`write_hob\` 不能写。`
+          + '\n      ⇒ 批准必须走 `hob_pipeline_approve`（带用户回执校验）；'
+          + '⛔ 直接写任意 unit 分片都等于伪造「用户已批准」。',
+      )
+    }
   }
   const unitsDir = join(hobRoot, 'ledger', 'units')
   /**
@@ -1854,7 +1903,7 @@ async function writeHobFileInner(
    * 读侧与写侧必须共用 `stage-controls` / `stages-index` 的同一份封闭契约。
    */
   if (opts.validateLedgerStructure !== false) {
-    const ledgerFmt = checkLedgerUnitWrite(hobRoot, file, content, mode)
+    const ledgerFmt = checkLedgerUnitWrite(hobRoot, file, content, mode, opts.forbidApprovalDecision === true)
     if (ledgerFmt !== null) return ledgerFmt
   }
 
@@ -2233,7 +2282,7 @@ async function writeHobFileInner(
  * ⚠ **只提示、⛔ 不拒写**（与 `renderCopyReminderNote` / `renderReadingsNote` 同款分层）。
  *
  * ⚠ ⚠ **为什么⛔ 不做成闸门 / 拒绝**（本单实测结论 · 报告 §3.3）：
- *   ⚠ **"首次为一个新工作区建账本"是正当路径**（`.hob/INIT.md` §3.1 由**人工** `mkdir -p`），
+ *   ⚠ **"首次为一个新工作区建账本"是正当路径**（`kit/INIT.md` §3.1 由**人工** `mkdir -p`），
  *   ⚠ ⚠ 而**"正当新建"与"够不到而误建"在本函数里区分不了** ——
  *   两者都是"账本根不存在 + 有人来写"。
  *   ⇒ ⚠ 故**只报事实**，把判断交回读者（⚠ 作业书 §3③ 的明令：说不清就**只报读数 + 登记**）。

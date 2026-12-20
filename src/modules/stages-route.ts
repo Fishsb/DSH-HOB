@@ -16,11 +16,12 @@ import {
   STAGES_INDEX_REL,
   type StagesResponse,
 } from '../shared/stages-index.ts'
+import { STAGES_PATH } from '../shared/routes.ts'
 
 export const name = 'dsh-hob-stages-route'
 
-/** 本路由路径（⚠ 与 `tasks-progress` / `exec-progress` 同族，⛔ 不撞名）。 */
-export const STAGES_ROUTE_PATH = '/api/dsh-hob/stages'
+/** 本路由路径（⚠ 值来自 `shared/routes.ts` —— 客户端与这里同一份，⛔ 不各写一份）。 */
+export const STAGES_ROUTE_PATH = STAGES_PATH
 
 /** 统一 JSON 响应。 */
 function json(status: number, body: unknown): Response {

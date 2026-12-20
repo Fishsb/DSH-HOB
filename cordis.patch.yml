@@ -54,15 +54,16 @@
           model: ""
           reasoningEffort: ""
         # ── 权限档位（2026-10-14 第 144 轮新增；与 src/config.ts 的 `permission` 段一一对应）──
-        # ⚠ 与 `spawn` **同形**：父对象 `permission` 自己不 volatile，子字段 `level` 带
-        #   `.volatile()` ⇒ 设置面写入必须走**子字段路径** `['permission','level']`。
+        # ⚠ **历史兼容字段（FIX-E2：已从设置面下线）**：父对象 `permission` 与子字段 `level`
+        #   **都不标** `.volatile()` ⇒ 不进入 `volatileForm()`、设置页不再显示这个旋钮。
         # ⚠ 三个值 = 包含链里的三档（账本 ⊂ 项目 ⊂ 工作区）：
         #   账本 = 只读自己的账本 + 网络（**默认**）；项目 = 另可读工作区的 `.md`
         #   文档、不可读代码；工作区 = 另可读工作区的文档与代码（文本类）、
         #   可跨文件搜索、可读图片。
         # ⚠ **任何一档都不能改动**：写类 / 命令类工具在三档里都不存在
         #   （`src/preset/tools.ts` 的三档表 + 哨兵守着）。
-        # ⚠ 它带 `.volatile()` ⇒ 改档位走 volatile-only 通道、**不必重启**。
+        # ⚠ 它今天**没有任何行为消费方**：真正生效的档位按会话读 `hobSessionPolicy`，
+        #   迁移的档位按 `floorLevel`（最低档）落库 —— 改这里不会影响任何会话。
         permission:
           level: ledger
         # ── 「Hob 推进项目的工作方式」（2026-10-19 · `UD-97` 推进优先）────────────

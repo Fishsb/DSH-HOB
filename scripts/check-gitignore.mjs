@@ -17,7 +17,7 @@ import { resolve, sep } from 'node:path'
 import { dirname, join as pjoin } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runRepoRules } from './check-repo-rules.mjs'
-import { findDuplicateSectionHeadings, ledgerRootDiag, runDocShape, runLedgerCure, runRequirementPurity, runResidualMarkers, runTableIntegrity } from './check-doc-shape.mjs'
+import { findDuplicateSectionHeadings, ledgerRootDiag, runDocCounts, runDocShape, runLedgerCure, runRequirementPurity, runResidualMarkers, runTableIntegrity } from './check-doc-shape.mjs'
 import { runDiscipline, runPlanModuleParity, runReadWhitelist, runRender, runRequirementsRoot, runSameSource, runSkeletonSource, runWorkspaceNameSource, runWriteScope, runZeroWidth } from './check-code-face.mjs'
 
 /** ⚠ 本仓工作区根（从本文件位置现算，⛔ 不硬编码本机路径 —— `UD-73③`）。 */
@@ -244,6 +244,7 @@ runWorkspaceNameSource({ bad, ok })
 
 // ── ② 四份正本形态机检 A / B / J / C / D / D′ / E ──────────────────────
 runDocShape({ bad, ok, noObject: noteNoObject, skip: noteSkip })
+runDocCounts({ bad, ok })
 
 /**
  * ── ② X / Y / Z：账本根治第一批（2026-10-25 · **只报不拦**）───────────────────

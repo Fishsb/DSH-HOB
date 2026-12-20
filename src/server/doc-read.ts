@@ -22,7 +22,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
  * 被拒绝的统一话术：不区分「不存在」与「不允许」，避免泄露存在性。
  *
  * ⚠ **v4 起边界是「账本目录」而不是「工作区根」**（用户决策 D7）——
- *   账本已迁出工作区（按工作区名派生到工作区之外）。
+ *   账本在 `<ledgerHome>/<工作区名>/`（`ledgerHome` 必须显式配；留空判不出）。
  *   ⇒ 话术同步改为「本工作区的账本」，否则**说法与行为不符**（挂着失效内容）。
  */
 export const DENIED = '拒绝：只能读取本工作区账本目录内的 .md / .toml 文档。'
@@ -42,11 +42,11 @@ export function resolveWorkspaceRoot(configuredRoot: string, sessionCwd?: string
 }
 
 /**
- * 解析**账本目录**（v4：账本已迁出工作区，按工作区派生）。
+ * 解析**账本目录**（v4：账本在 `<ledgerHome>/<工作区名>/`）。
  *
  * ── 为什么需要它 ──────────────────────────────────────────────────
  *   账本不再落在 `<工作区>/.hob/`，而在**工作区之外**、**按工作区名独立**的目录里
- *   （用户决策 D3/D4：`/home/lk/FF/.hob-ledgers/<工作区名>/`）。
+ *   （用户决策 D3/D4；现行落点是 `<ledgerHome>/<工作区名>/`，`ledgerHome` 必须显式配）。
  *   隔离由**文件系统**保证，不靠契约约束。
  *
  * ── 为什么不能是静态配置值 ────────────────────────────────────────
@@ -56,10 +56,9 @@ export function resolveWorkspaceRoot(configuredRoot: string, sessionCwd?: string
  *
  * ── 取值口径（顺序有意义）──────────────────────────────────────────
  *   ① 显式 `ledgerRoot` —— 直接指定，最高优先级（便于特殊工作区覆盖）；
- *   ② **工作区名**（见下「工作区名从哪来」）+ `ledgerHome` —— 派生（配了就用它）；
- *   ③ 都没配 ⇒ **工作区的兄弟目录 `<工作区父目录>/.hob-ledgers/<工作区名>/`**
- *      —— ⚠ **可移植**：不含任何本机绝对路径，换机器/换用户自动成立；
- *   ④ 连工作区都判不出 ⇒ `undefined`（fail-closed：调用方拒绝，不猜）。
+ *   ② **工作区名**（见下「工作区名从哪来」）+ `ledgerHome` —— **唯一缺省**：`<ledgerHome>/<工作区名>/`；
+ *   ③ 没配 `ledgerHome` ⇒ `undefined`（fail-closed：调用方拒绝并提示补配置；⛔ **没有"兄弟目录"兜底**）；
+ *   ④ 连工作区都判不出 ⇒ `undefined`（同上，不猜）。
  *
  * ── 工作区名从哪来（⚠ 2026-10-18 · 第四张隔离卡 + 本批）────────────────
  *   ① **配置文件**（唯一来源）：`<工作区根>/dsh-hob.workspace.json` 的 `workspaceName`。
@@ -77,18 +76,13 @@ export function resolveWorkspaceRoot(configuredRoot: string, sessionCwd?: string
  *     运行时若仍用目录名猜 ⇒ **判据报绿、运行时却把账本区认到别处**
  *     （隔离 worktree 里目录名 = 卡 id ⇒ 读写到一个不该存在的账本区）。
  *
- * ⚠ **为什么 ③ 用"兄弟目录"而不是硬编码 `/home/lk/FF/.hob-ledgers`**：
- *   硬编码会把插件绑死在本机路径上 —— 实测（2026-10-08 重启后复核）在
- *   `cwd=/home/bob/work/myproj` 的新环境里，账本会被写到 **`/home/lk/FF/...`**
- *   （上一台机器的路径，可能不存在或无权限）。这撞本项目一贯的
- *   **可移植性口径（UD-73③）**。⇒ 缺省值必须**从工作区推导**，不能是常量。
- *
- * ── 为什么 ③ 仍然满足"不与代码混放" ─────────────────────────────
- *   兄弟目录在**工作区之外**（`..` 一级），不是工作区内部 ⇒ 与代码物理分开，
- *   且"每个工作区一个子目录"的隔离**不依赖任何配置**。
+ * ⚠ **为什么没有"兄弟目录"兜底**（B4.4 更正）：历史版本曾建议
+ *   `join(dirname(ws), '.hob-ledgers', base)`；实测那条路径从未存在过，而
+ *   "配置一空就静默落到空目录"会把"没配"伪装成"这个项目还没有账本"
+ *   ⇒ 已删除。`ledgerHome` **必须显式配**；不配就是判不出（由 `ledgerRootWhy` 给出原因）。
  *
  * @param ledgerRoot - 显式账本目录（绝对路径）。
- * @param ledgerHome - 账本父目录；留空 ⇒ 用兄弟目录缺省。
+ * @param ledgerHome - 账本父目录；**必须显式配**，留空 ⇒ 判不出（⛔ 不派生兄弟目录）。
  * @param workspaceRoot - 已解析的工作区根（用来取目录名与父目录）。
  * @returns 账本目录绝对路径；判不出时为 undefined。
  */
@@ -245,24 +239,19 @@ export function workspaceNameOf(ws: string): string {
 }
 
 /**
- * 账本目录名（**工作区自己目录下的**一层）。
+ * **历史常量：旧 `<工作区>/.hob/` 目录名**（⚠ 当前**没有任何消费方**）。
  *
- * ⚠ 2026-10-25（C 步）：**这是"账本落在哪"的唯一常量**。
- *   `/home/lk/FF/dsh-hob`  ⇒ `/home/lk/FF/dsh-hob/.hob`
- *   `/home/bob/work/myproj` ⇒ `/home/bob/work/myproj/.hob`
+ * ⚠ 2026-10-25（C 步）之后账本已迁到 `<ledgerHome>/<工作区名>/`；本常量只用于读**旧归档路径**，
+ *   ⛔ 不代表现行账本落点，也⛔ 不要再拿它派生新路径。
  *
- * ⚠ **与它替代掉的旧常量 `DEFAULT_LEDGER_DIR = '.hob-ledgers'` 的区别**（不只是改名）：
- *   · 旧：`<工作区父目录>/.hob-ledgers/<工作区名>/` —— 账本在工作区**之外**，且**用名字做子目录键**；
- *   · 新：`<工作区>/.hob/` —— 账本在**工作区之内**，键就是工作区路径本身。
- *
- * ⚠ **为什么不再保留 `.hob-ledgers` 那个兜底**：实测 `resolve(dirname(ws), '.hob-ledgers', base)`
- *   指向的 `/home/lk/FF/.hob-ledgers/dsh-hob` **从未存在过** ⇒ 保留它等于保留一条
- *   "配置一空就静默落到空目录"的暗路。**已删除**（不是改名、不是改值）。
+ * ⚠ `DEFAULT_LEDGER_DIR = '.hob-ledgers'` 那个"兄弟目录"常量**已删除**（不是改名、不是改值）：
+ *   实测它指向的路径从未存在过，保留它等于保留一条"配置一空就静默落到空目录"的暗路。
  */
 export const LEDGER_DIR_IN_WORKSPACE = '.hob'
 
 /**
- * 「这个目录看起来像不像一份账本」—— 用于 `resolveLedgerRoot` 的 ③ 档判定。
+ * 「这个目录看起来像不像一份账本」—— **历史用途**：识别旧 `<工作区>/.hob` 是否像账本
+ * （仅供迁移 / 诊断；`resolveLedgerRoot` 已不再用它判定现行账本根）。
  *
  * ⚠ **为什么不能只判 `existsSync(dir)`**：`.hob/` 在本项目**同时承载记录层**
  *   （`EXPERIENCE.md` / `experience/`），光"目录在"不能说明账本已经搬进来。

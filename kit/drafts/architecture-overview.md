@@ -68,7 +68,7 @@ flowchart TB
 | `src/client/` | 浏览器 UI | ⛔ 不许依赖 `server/` `modules/`（**实测可达性分析：0 处**） |
 | `src/*.ts`（根） | `index.ts` 入口 · `config.ts` **全层共用契约** | 不作业务层；改动等于改对外契约 |
 
-**四组机检断言**（`check:architecture`，每族自带负向对拍）：
+**五组机检断言**（`check:architecture`，每族自带负向对拍）：
 
 ```
 A 分层方向   shared 无反向依赖 · client 不碰 server/modules · server 不碰 client
@@ -223,7 +223,7 @@ src/shared/stage-controls.ts:46  STAGE_NAMES = {
 | 1 | `session-policy-service.ts` | `SESSION_POLICY_SERVICE` | 入口直接 `install`（两侧作用域都要用） |
 | 2 | `modules/tools.ts` | `dsh-hob-tools` / `hobTools` | 可开关业务模块（`MODULE_REGISTRY`） |
 | 3 | `modules/bus.ts` | `dsh-hob-bus` / `hobBus` | 可开关业务模块 |
-| 4 | `modules/orchestrator.ts` | `dsh-hob-orchestrator` / `hobOrchestrator` | 可开关业务模块（⚠ `apply()` 闭包 6800 行；**无状态读数**已拆到 `orchestrator-phase-readings.ts`） |
+| 4 | `modules/orchestrator.ts` | `dsh-hob-orchestrator` / `hobOrchestrator` | 可开关业务模块（⚠ `apply()` 闭包行数**以 `check:architecture` 的 `FILE_CEILINGS` 实测为准**；**无状态读数**已拆到 `orchestrator-phase-readings.ts`） |
 | 5 | `modules/settings.ts` | `dsh-hob-settings` | 可开关业务模块 |
 | 6 | `modules/session-create-channel.ts` | `dsh-hob-create-channel` | 原子入口（无独立开关） |
 | 7 | `modules/session-policy-route.ts` | `dsh-hob-session-policy-route` | 只读路由 |
@@ -267,7 +267,7 @@ src/shared/stage-controls.ts:46  STAGE_NAMES = {
 | 用户入口 | `README.md` | 安装、使用、限制 | 当前项目状态 |
 | 术语契约 | `TERMINOLOGY.md` | 固定名称与边界 | 实现细节 |
 | 架构说明 | `kit/drafts/architecture-overview.md` | 稳定层次与依赖方向 | 会漂移的文件数 |
-| **业务判定索引** | `kit/drafts/judgement-index.md` | 41 个判定函数**在哪 / 判什么 / 在哪一层** | 判定依据的论证过程（在源码注释里） |
+| **业务判定索引** | `kit/drafts/judgement-index.md` | 42 个判定函数**在哪 / 判什么 / 在哪一层** | 判定依据的论证过程（在源码注释里） |
 | 行为规格 | `preset/dsh-hob/spec/` · `ledger/spec/` | 当前可观察行为 | 历史过程 |
 | 机器状态 | `ledger/units/` 索引分片 | 唯一状态与正式关系 | 长篇说明 |
 | 派生视图 | `ledger/gen/` · `ledger/spec/current.md` · `REQUIREMENTS.md` | 从索引生成的人读汇总 | 手工状态更新 |

@@ -63,6 +63,7 @@ import { isOpenReadLevel, readLevelNotOpenReason } from '../shared/read-level-po
 import { clearBlocked, policyBlockFileOf, readBlocked } from '../server/policy-block-log.ts'
 import { declaredLedgerHome } from './orchestrator.ts'
 import { resolveLedgerRoot } from '../server/doc-read.ts'
+import { SESSION_POLICY_PATH } from '../shared/routes.ts'
 
 /**
  * ⚠⚠ **编译期对齐**（本文件是 host 半边，只有它能 import 那个类型）。
@@ -81,8 +82,8 @@ export { _sourceAlignment }
 
 export const name = 'dsh-hob-session-policy-route'
 
-/** 本路由路径（⚠ 与 `/api/dsh-hob/session-create` 同族，⛔ 不撞名）。 */
-export const POLICY_ROUTE_PATH = '/api/dsh-hob/session-policy'
+/** 本路由路径（⚠ 值来自 `shared/routes.ts` —— 客户端与这里同一份，⛔ 不各写一份）。 */
+export const POLICY_ROUTE_PATH = SESSION_POLICY_PATH
 
 /**
  * 小工具：统一 JSON 响应（⚠ 与创建通道同一形状；不引宿主私有类型，保持可离线机检）。

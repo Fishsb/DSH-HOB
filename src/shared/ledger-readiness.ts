@@ -160,7 +160,11 @@ function toGaps(problems: ReadonlyArray<{ rule: string; unit: string; why: strin
  *   ⑤ 格式对但 0 条 ⇒ `empty`（**可补第一条**）
  *   ⑥ 有单元 ⇒ 数缺口：0 ⇒ `ready`，否则 `unhealthy`
  */
-export function assessLedgerReadiness(probe: LedgerProbe): LedgerReadiness {
+export function assessLedgerReadiness(
+  probe: LedgerProbe,
+  /** 文件存在性回调（由 **server 注入**；纯函数层不读盘）。缺省 = 不跑 C-9/C-10。 */
+  opts: { exists?: (relPath: string) => boolean } = {},
+): LedgerReadiness {
   // ① 落点判不出
   if (probe.ledgerRoot === undefined || probe.ledgerRoot.trim() === '') {
     return {
@@ -327,7 +331,7 @@ export function assessLedgerReadiness(probe: LedgerProbe): LedgerReadiness {
      *   ⚠ 若将来有断言依赖那句后缀，应改成断言「`rule`=`S-0` 且 `why` 含原文」，
      *     ⛔ 不要去改回去让四个出口重新分叉。
      */
-    const health = ledgerHealthOf(units as unknown as StageControlUnit[])
+    const health = ledgerHealthOf(units as unknown as StageControlUnit[], opts)
     /**
      * ⚠ **取并集，不取结构层**（§3.3.3）：`gaps` / `gapCount` 是四个出口对外的那份清单，
      *   少报 approval 就会让「只有审批缺口」的账本在 readiness 上显示 0 条

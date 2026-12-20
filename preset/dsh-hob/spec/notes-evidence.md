@@ -3,7 +3,7 @@
 > ⚠ 本卷每段都是 `preset/dsh-hob/preset-dsh-hob.patch.yml` 的 `prefix` 正文**逐字**片段（⛔ 未改写）。
 > ⚠ `<!-- source: … -->` = 该段在原文里的前 110 字符 ⇒ `check:workflow` 的 **F5** 子串核对。
 > ⚠ `<!-- level: N -->` / `<!-- order: N -->` = 该标题在**原文里的层级与位置** ⇒ 生成器据此还原层级与次序。
-> ⚠ intake 七节里 `**Test:**` / `**First move:**` 已进 `workflow.toml`，卷内只收其余例子与坑；
+> ⚠ intake 十节里 `**Test:**` / `**First move:**` 已进 `workflow.toml`，卷内只收其余例子与坑；
 >   归并时生成器会把它们**放回该节最前面** ⇒ **每节只出现一次**。
 
 
@@ -99,4 +99,3 @@ whatever used to be held there quietly stops being held, with nothing raised to 
 so. Treat each mechanism as a claim about a version, not as a permanent fact: when a
 call that should have been refused goes through, suspect that the ground moved before
 you assume the rule still stands.
-

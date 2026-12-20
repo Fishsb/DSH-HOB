@@ -210,9 +210,18 @@ export function countFamilies() {
   try {
     scripts = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts ?? {}
   } catch { return undefined }
+  /** 与 check-all.mjs 的 SELF 同步：这些是调度/按需/独立入口，不是聚合族。 */
+  const SELF = new Set([
+    'check:all',
+    'check:preflight',
+    'check:tasks-route-http',
+    'check:quick',
+    'check:doc-shape',
+    'check:build:strict',
+  ])
   const names = Object.keys(scripts)
     .filter((k) => k.startsWith('check:'))
-    .filter((k) => k !== 'check:all' && k !== 'check:preflight')
+    .filter((k) => !SELF.has(k))
   return names.length === 0 ? undefined : names.length
 }
 

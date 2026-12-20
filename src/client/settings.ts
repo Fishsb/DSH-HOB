@@ -301,98 +301,26 @@ export async function writeSpawnFields(
 }
 
 /**
- * ⚠⚠ **本文件里 `writePermissionLevel` / `readPermissionLevel` /
- * `writeWorkMode` / `readWorkMode` 四个函数：UI 零调用方，但**有意保留**。**
+ * ⚠⚠ **本文件里 `writeWorkMode` / `readWorkMode` 两个函数：UI 零调用方，但**有意保留**。**
  *
  * | 事实 | 说明 |
  * |---|---|
  * | UI 调用方 | **0**（2026-11-11 实测：`settings-panel.tsx` 里对它们的引用**全是注释**） |
- * | 配置字段 | **仍活跃** —— `config.permission.level` / `config.workMode.mode` 仍被 `preset/tools.ts` 现读、被 `session-policy-service.ts` 用作实例级全局 |
+ * | 配置字段 | **仍活跃** —— `config.workMode.mode` 仍被 `preset/tools.ts` 现读 |
  * | 机检 | `check:config` 的 **G-7**（兜底同值）/ **G-8**（子字段路径）钉着它们的**实现纪律** |
  * | 角色 | **迁移 / 兼容路径的写入口**（旧会话一次性迁移的取值来源） |
  *
  * ⚠ **为什么保留而不是删**（⛔ 不要因为"零调用"就删）：
  *   ① 它们写的是**仍然存在的配置字段** —— 删掉函数不删字段，只会让那条迁移路径**无从执行**；
  *   ② G-7/G-8 钉的是**写入纪律**（兜底必须同值、必须走子字段路径），
- *      这两个纪律**对将来任何写这两个字段的新入口都成立** —— 删了就失去护栏；
- *   ③ 同族对照：`writeSpawnFields` 有 4 处真实调用方，这四个没有 —— 差异是**UI 落点被移除**，
+ *      这两个纪律**对将来任何写这个字段的新入口都成立** —— 删了就失去护栏；
+ *   ③ 同族对照：`writeSpawnFields` 有 4 处真实调用方，这两个没有 —— 差异是**UI 落点被移除**，
  *      ⛔ 不是「能力被移除」。
  *
- * ⚠ **若要真删**，必须同批回答：旧会话迁移时的 `permission.level` 由谁写？
- *   G-7/G-8 改钉到哪里？—— 这两个问题有答案之前，**保留是正确选择**。
- *
- * ⚠ 这与 `R-24`（`/stages` 的 `pipelines`/`summary` 零读取但保留）是**同一处理口径**：
- *   **「保留但把状态写清」优于「为了消掉未使用而删」。**
+ * ⚠ **`permission.level` 的两个函数已在 FIX-E2 移除**：该字段已从设置面下线、成了历史兼容的
+ *   隐藏字段（`config.ts` 里**不标** `.volatile()`）⇒ 再保留一个写入口只会让读代码的人以为它还能改，
+ *   而宿主 `isVolatilePath` 会拒写。⛔ 不要为了"对称"把它们加回来。
  */
-
-/** 可读权限控制的三档值（与 `src/config.ts` 的 `PERMISSION_LEVELS` 同源口径；⚠ 内部取值，⛔ 不是显示名）。 */
-export type PermissionLevel = 'ledger' | 'project' | 'workspace'
-
-/** 档位的展示顺序（= 包含链从窄到宽；面板按这个顺序渲染）。 */
-export const PERMISSION_LEVEL_ORDER: readonly PermissionLevel[] = ['ledger', 'project', 'workspace']
-
-/**
- * 写**可读权限控制**的档位（`permission.level`；⚠ 内部取值一字未变）。
- *
- * ⚠ 与 {@link writeSpawnField} 同形的三条纪律（照抄，别各写一份）：
- *   ① **必须写子字段路径** `['permission', 'level']` —— 父对象 `permission`
- *      自己不 volatile，宿主 `isVolatilePath` 会拒整块写；
- *   ② `snapshot.writable !== true` ⇒ **拒写并说清为什么**（非本机回环访问时，
- *      宿主只在内存里改、不落盘）—— 静默"看起来改了"是这里最坏的失败形态；
- *   ③ 走宿主 `form.mutate`（Remote RPC），**不自己实现写入**（E-10）。
- *
- * ⚠ 为什么档位**没有** `unset` 分支（与 spawn 四个字段不同）：
- *   档位有 `.default('ledger')`，而"缺省"本身就是 `ledger` 这一档
- *   ⇒ 清空没有独立语义，一律写成显式三值之一。
- *
- * @param form - 当前 settings form（`null` = 还没就绪）。
- * @param level - 要写入的档位。
- * @returns 写入结果（含失败原因；前置检查不过就**一个字也不写**）。
- */
-export async function writePermissionLevel(
-  form: ConfigForm | null,
-  level: PermissionLevel,
-): Promise<WriteResult> {
-  if (form === null) return { ok: false, reason: '配置面尚未就绪（读不到本插件的 form），未写入。' }
-  if (!PERMISSION_LEVEL_ORDER.includes(level)) {
-    return { ok: false, reason: `档位 ${String(level)} 不是三档之一（ledger / project / workspace），未写入。` }
-  }
-  const snapshot = form.getSnapshot()
-  if (snapshot.writable !== true) {
-    return {
-      ok: false,
-      reason: '当前页面不允许写入（宿主报告该配置面不可写 —— 常见原因是用非本机回环地址打开页面：'
-        + '此时宿主只在内存里改、不落盘）⇒ 已拒写，未做任何修改。',
-    }
-  }
-  if (typeof form.mutate !== 'function') {
-    return { ok: false, reason: '该配置面不支持写入（宿主 form 未提供 mutate）。' }
-  }
-  try {
-    const ops: ConfigMutationOp[] = [{ op: 'set', path: ['permission', 'level'], value: level }]
-    const accepted = await form.mutate(ops)
-    return accepted === true ? { ok: true } : { ok: false, reason: '宿主拒绝了这次写入（版本冲突或该字段不可写）。' }
-  } catch (e) {
-    return { ok: false, reason: `写入失败：${String((e as Error)?.message ?? e)}` }
-  }
-}
-
-/**
- * 从 settings snapshot 里读出**当前档位**（面板用来显示选中态）。
- *
- * ⚠ 兜底 = `ledger`（**最保守**档）：读不出来时不能让面板显示成更宽的档 ——
- *   那会让用户以为"已经放开了"，而实际生效的是保守档。
- *
- * @param snapshot - 宿主 form 的快照（`null` = 未就绪）。
- */
-export function readPermissionLevel(snapshot: SettingsSnapshot | null): PermissionLevel {
-  const raw = (snapshot as { value?: unknown } | null)?.value
-  const perm = raw !== null && typeof raw === 'object' ? (raw as Record<string, unknown>).permission : undefined
-  const lvl = perm !== null && typeof perm === 'object' ? (perm as Record<string, unknown>).level : undefined
-  return typeof lvl === 'string' && (PERMISSION_LEVEL_ORDER as readonly string[]).includes(lvl)
-    ? (lvl as PermissionLevel)
-    : 'ledger'
-}
 
 /**
  * 「Hob 推进项目的工作方式」三档（与 `src/shared/work-mode.ts` 的 `WORK_MODE_VALUES` 同源口径；

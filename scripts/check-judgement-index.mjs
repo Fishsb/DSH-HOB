@@ -3,7 +3,7 @@
  * 业务判定索引的**位置机检** —— 守住 `kit/drafts/judgement-index.md` 与源码不脱节。
  *
  * ── 为什么需要它 ──────────────────────────────────────────────────────
- *   那份索引是「业务逻辑清晰」的唯一地图：40 个判定函数在哪、判什么、在哪一层。
+ *   那份索引是「业务逻辑清晰」的唯一地图：42 个判定函数在哪、判什么、在哪一层。
  *   但**索引最怕的是悄悄失效** —— 函数被移动 / 改名 / 删掉，而文档还指着旧行号。
  *   读者按索引去找，找不到 → 以为规则不存在 → 重新实现一份（本项目最大的缺陷来源）。
  *
@@ -52,6 +52,15 @@ const EXTRA_JUDGEMENTS = [
   'ledgerHealthOf',        // 账本健康唯一判据（结尾是 Of）
   'riskGateRequirements',  // 某风险档要求哪些门禁（查询，与风险判定成对）
 ]
+
+/**
+ * ⚠ **共享辅助解析器**（照实登记，⛔ 不是「判定函数」）：
+ *   `evidenceRefProblems` 被 verificationProblems / acceptanceProblems / verificationReady 共用，
+ *   负责把 basis / evidence_refs / verification_refs 解析成可复核引用。
+ *   ⇒ 它**必须在索引里有位置**（否则读者找不到），但**不计入「42 个判定函数」这个口径**。
+ *   ⚠ 新增这一类辅助时同批登记；⛔ 不许借这张表把真正的判定函数挪出去。
+ */
+const AUXILIARY_PARSERS = ['evidenceRefProblems']
 
 const fail = []
 const note = []
@@ -104,7 +113,7 @@ if (refs.length === 0) noBaseline('索引里一行 `| \`fn\` | \`file:line\` |` 
 // ── ① 索引提到的函数必须真实存在 ──────────────────────────────────────────
 {
   const missing = refs.filter((r) => !found.has(r.name))
-  if (missing.length === 0) ok(`① 索引提到的 ${refs.length} 个函数**全部真实存在**`)
+  if (missing.length === 0) ok(`① 索引提到的 ${refs.length} 个函数**全部真实存在**（判定函数 ${found.size - AUXILIARY_PARSERS.length} + 共享辅助 ${AUXILIARY_PARSERS.length}）`)
   else for (const r of missing) bad(`① 索引提到的 \`${r.name}\` 在 \`src/shared/\` 里**不存在**（⚠ 改名/删除了 ⇒ 同批改索引）`)
 }
 
@@ -132,7 +141,9 @@ if (refs.length === 0) noBaseline('索引里一行 `| \`fn\` | \`file:line\` |` 
 {
   const documented = new Set(refs.map((r) => r.name))
   const extra = [...found.keys()].filter((n) => !documented.has(n)).sort()
-  if (extra.length === 0) ok(`③ 源码里 **${found.size}** 个判定函数全部在索引里有位置（⛔ 无编外判定）`)
+  const auxMissing = AUXILIARY_PARSERS.filter((n) => !documented.has(n))
+  for (const n of auxMissing) bad(`③ 共享辅助 \`${n}\` **不在索引里** ⇒ 辅助解析器也必须有位置（⛔ 不许留编外）`)
+  if (extra.length === 0 && auxMissing.length === 0) ok(`③ 源码里 **${found.size - AUXILIARY_PARSERS.length}** 个判定函数 + **${AUXILIARY_PARSERS.length}** 个共享辅助全部在索引里有位置（⛔ 无编外判定）`)
   else {
     for (const n of extra) {
       const where = found.get(n).map((d) => `${d.file}:${d.line}`).join(' · ')

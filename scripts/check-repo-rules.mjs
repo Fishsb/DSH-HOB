@@ -78,7 +78,7 @@ function ignoreExitCode(target) {
  * ── ⚠⚠ **2026-11-16（批次 0）：`verify` 入口判据 —— 纯函数，导出以便**内存负向对拍** ─────
  *
  * ── 它治的病（缺口有实测出处）────────────────────────────────────────────
- *   本仓有 **50 族判据**、有 `FAMILY_FLOOR` 与 `ASSERTION_FLOORS` 两条下界，
+ *   本仓有**全部判据族**、有 `FAMILY_FLOOR` 与 `ASSERTION_FLOORS` 两条下界，
  *   但 `build` 只做 `tsc && build:client && write-build-stamp`，
  *   `.git/hooks/` 里全是 `*.sample`、无 `.github/` ⇒ **没有任何东西要求判据跑**。
  *   ⇒ 判据再好，不跑就等于不存在（`E-122` 同族：「机制建好，却没人往里送东西」）。
@@ -106,7 +106,7 @@ export function verifyEntryProblem(scripts) {
     return {
       ok: false,
       why: '**缺 `scripts.verify`** ⇒ 判据仍没有"一条命令跑完"的对外入口'
-        + '\n      ⇒ 后果：50 族判据 + 两条下界**全部只能靠人记得手动跑**（E-122 形态）'
+        + '\n      ⇒ 后果：全部判据族 + 两条下界**全部只能靠人记得手动跑**（E-122 形态）'
         + '\n      ⇒ 修法：加 `"verify": "npm run build && npm run check"`，并跑 `npm run install-hooks`',
     }
   }
@@ -283,6 +283,7 @@ export function runRepoRules({ bad, ok, skip }) {
     //     `✗ package.json 声明的脚本不在 MUST-TRACK 里：scripts/check-build-sync.mjs`。
     //   ⚠ ⇒ 本条即那次的修正结果；⛔ **未放松任何既有断言**（`UD-130` 的边界）。
     ['scripts/check-build-sync.mjs', '入库脚本（被 package.json 的 check:build 调用 · lib/ 同步只报不拦自检）'],
+    ['scripts/check-doc-shape-cli.mjs', '入库脚本（被 package.json 的 check:doc-shape 调用 · 文档形态独立入口，复用 check-doc-shape 库）'],
     // ⚠ 2026-10-20 补（本批 · 装配面判据）：**profile 到底装没装本插件**。
     //   ⚠ 由来（实测事故）：`~/.dsh/profiles/web/package.json` 的 `dsh.profile.bundles`
     //     在 06:24:24 那次写盘里丢了 `dsh-hob`（`dependencies` 仍在）⇒ 宿主起来了、网页也开着，
@@ -385,6 +386,8 @@ export function runRepoRules({ bad, ok, skip }) {
     //   它守：POST 带 sessionId ⇒ 200 + 我们的 JSON（三选一 reason 也算「处理体在」）；
     //         同路径 GET ⇒ 404 + 纯文本 not found（宿主「错门回 404 而不是 405」这条边界）。
     ['scripts/probe-tasks-route-http.mjs', '按需档探针（被 package.json 的 check:tasks-route-http 调用 · 要活宿主+token · 任务进度 200 + GET 404 纯文本 / Current 与按 ID 资源 / 五步 attention · 会话优先取活锁 · noObject 走 exit 2）'],
+    ['scripts/probe-hob-browser.mjs', '按需档真浏览器探针（被 package.json 的 probe:hob-browser 调用 · 系统 Chrome + Playwright · 挂载生产 React 组件验证阶段树/Current/创建弹窗 · 缺浏览器/依赖走 exit 2）'],
+    ['scripts/probe-hob-write-route-http.mjs', '按需档写路由探针（被 package.json 的 probe:hob-write-route-http 调用 · 一次性实例 · session-create issue/create + session-policy read/write/read + 非法档与未知会话拒绝）'],
     // ⚠ 2026-10-18 补（本批 · `UD-138` ⑥「补齐对外最小面」）：**聚合判据入口**与**前置条件预检**。
     //   ⚠ 由来：本仓此前有 12 条 `check:*`、**零聚合入口** ⇒ 对外标准「判据入口能一条命令跑」
     //     直接不成立（外部人不知道该跑哪条、跑了一半就以为全过了）。
@@ -399,7 +402,7 @@ export function runRepoRules({ bad, ok, skip }) {
     ['scripts/check-all.mjs', '入库脚本（被 package.json 的 check / check:all 调用 · 一条命令跑完全部判据族并汇总退出码）'],
     ['scripts/preflight.mjs', '入库脚本（被 package.json 的 check:preflight 调用 · 判据前置条件体检，恒 exit 0）'],
     // ⚠ 2026-11-16（批次 0）：**装 hook 的入口**。
-    //   它把 `npm run verify` 挂到 `.git/hooks/pre-push` ⇒ 50 族判据第一次**有了一条必跑的路**。
+    //   它把 `npm run verify` 挂到 `.git/hooks/pre-push` ⇒ 全部判据族第一次**有了一条必跑的路**。
     //   ⚠ 加完 script 未登记时，本脚本的"反向自检"会当场 FAIL（同族第 N 次）⇒ 本条即修正结果。
     ['scripts/install-hooks.mjs', '入库脚本（被 package.json 的 install-hooks 调用 · 把 npm run verify 装成 pre-push hook；拒绝覆盖非本脚本写的 hook）'],
     // ⚠ 2026-11-17（批次 6）：缺陷回归点族。它把「这条缺陷再犯时谁拦得住」变成可复核断言。

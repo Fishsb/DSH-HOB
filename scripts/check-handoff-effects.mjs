@@ -3,7 +3,7 @@
  * handoff → Effects 队列桥判据。
  * ⚠ 临时目录；不碰真实派发 watch。
  */
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
@@ -73,7 +73,7 @@ try {
     const stateFile = join(runtime, ORCH_STATE_FILENAME)
     const h = { kind: 'task-file', ref: 'archive/x/FAIL.md', at: Date.now(), owner: 'self', wsRoot: d }
     recordHandoff(stateFile, h)
-    const q = startHandoffEffects(d, async () => { throw new Error('offline') }, stateFile)
+    const q = startHandoffEffects(d, async () => { throw new Error('offline') }, stateFile, () => {})
     enqueueHandoff(q, h, 'target', 'go')
     await wait(() => q.pending('handoff-deliver').length === 1 && q.pending('handoff-deliver')[0].attempts >= 1)
     const persisted = JSON.parse(readFileSync(handoffQueuePath(d), 'utf8'))
@@ -112,7 +112,7 @@ try {
     const stateFile = join(runtime, ORCH_STATE_FILENAME)
     const h = { kind: 'task-file', ref: 'archive/x/RESTART.md', at: Date.now(), owner: 'self', wsRoot: d }
     recordHandoff(stateFile, h)
-    const q1 = startHandoffEffects(d, async () => { throw new Error('offline') }, stateFile)
+    const q1 = startHandoffEffects(d, async () => { throw new Error('offline') }, stateFile, () => {})
     enqueueHandoff(q1, h, 'target', 'go')
     await wait(() => q1.pending('handoff-deliver').length === 1 && q1.pending('handoff-deliver')[0].attempts >= 1)
     await q1.drain()
@@ -128,6 +128,76 @@ try {
     if (sent === 1 && readOrchState(stateFile).handoffs.length === 0) ok('H-3 ✓ 失败后重启同一队列文件，恢复并完成投递')
     else bad(`H-3 · sent=${sent} handoffs=${readOrchState(stateFile).handoffs.length}`)
     await q2.drain()
+  }
+
+  // H-4 clearHandoffs 无匹配（wrote:false）是正常路径，不许被误判成清账失败
+  {
+    const d = mk()
+    const runtime = join(d, 'runtime')
+    ensureRuntimeIgnored(runtime)
+    const stateFile = join(runtime, ORCH_STATE_FILENAME)
+    let sent = 0
+    const q = startHandoffEffects(d, async () => { sent++ }, stateFile)
+    enqueueHandoff(q, { kind: 'task-file', ref: 'archive/x/NEVER-RECORDED.md', at: Date.now() }, 'target', 'go')
+    await q.idle('handoff-deliver')
+    if (sent === 1 && q.pending().length === 0) ok('H-4 ✓ clearHandoffs 无匹配（wrote:false）是正常路径，不误判为清账失败')
+    else bad(`H-4 · sent=${sent} pending=${q.pending().length}`)
+    await q.drain()
+  }
+
+  // N-H2 负向对拍：clearHandoffs 拒写（refusal）⇒ effect 不许被成功回调删行
+  {
+    const d = mk()
+    const runtime = join(d, 'runtime')
+    ensureRuntimeIgnored(runtime)
+    const stateFile = join(runtime, ORCH_STATE_FILENAME)
+    const h = { kind: 'task-file', ref: 'archive/x/CLEAR-REFUSED.md', at: Date.now(), owner: 'self', wsRoot: d }
+    recordHandoff(stateFile, h)
+    writeFileSync(stateFile, '{broken')
+    let sent = 0
+    const q = startHandoffEffects(d, async () => { sent++ }, stateFile, () => {})
+    enqueueHandoff(q, h, 'target', 'go')
+    await wait(() => q.pending('handoff-deliver').length === 1 && q.pending('handoff-deliver')[0].attempts >= 1)
+    const row = q.pending('handoff-deliver')[0]
+    const persisted = JSON.parse(readFileSync(handoffQueuePath(d), 'utf8'))
+    const sawRefusal = String(row?.lastError ?? '').includes('handoff-clear-refused')
+    if (sent === 1 && row !== undefined && sawRefusal && persisted.rows.length === 1) {
+      ok('N-H2 ✓ 负向对拍（clearHandoffs 拒写）⇒ effect 保留、lastError 点名 refusal，⛔ 不删行')
+    } else {
+      bad(`N-H2 · sent=${sent} row=${JSON.stringify(row)} persisted=${persisted.rows.length}`)
+    }
+    await q.drain()
+  }
+
+  // N-H3 负向对拍：clearHandoffs 有匹配但写盘失败（wrote:false）⇒ effect 不许被删行
+  {
+    const d = mk()
+    const runtime = join(d, 'runtime')
+    ensureRuntimeIgnored(runtime)
+    const stateFile = join(runtime, ORCH_STATE_FILENAME)
+    const h = { kind: 'task-file', ref: 'archive/x/CLEAR-WRITE-FAIL.md', at: Date.now(), owner: 'self', wsRoot: d }
+    recordHandoff(stateFile, h)
+    const oldFailWrite = process.env.DSH_HOB_TEST_FAIL_ORCH_WRITE
+    process.env.DSH_HOB_TEST_FAIL_ORCH_WRITE = '1'
+    let sent = 0
+    let q
+    try {
+      q = startHandoffEffects(d, async () => { sent++ }, stateFile, () => {})
+      enqueueHandoff(q, h, 'target', 'go')
+      await wait(() => q.pending('handoff-deliver').length === 1 && q.pending('handoff-deliver')[0].attempts >= 1)
+    } finally {
+      if (oldFailWrite === undefined) delete process.env.DSH_HOB_TEST_FAIL_ORCH_WRITE
+      else process.env.DSH_HOB_TEST_FAIL_ORCH_WRITE = oldFailWrite
+    }
+    const row = q.pending('handoff-deliver')[0]
+    const persisted = JSON.parse(readFileSync(handoffQueuePath(d), 'utf8'))
+    const sawWriteFail = String(row?.lastError ?? '').includes('handoff-clear-failed')
+    if (sent === 1 && row !== undefined && sawWriteFail && persisted.rows.length === 1) {
+      ok('N-H3 ✓ 负向对拍（clearHandoffs 有匹配但没落盘）⇒ effect 保留、lastError 点名写盘失败，⛔ 不删行')
+    } else {
+      bad(`N-H3 · sent=${sent} row=${JSON.stringify(row)} persisted=${persisted.rows.length}`)
+    }
+    await q.drain()
   }
 } finally {
   for (const d of dirs) rmSync(d, { recursive: true, force: true })

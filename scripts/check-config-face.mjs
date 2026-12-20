@@ -1559,8 +1559,16 @@ console.log(JSON.stringify({ evaluated, threw, degraded, warns }))
          */
         const mountAndAssemble = async (mode, opts = {}) => {
           const rootCtx = new Context()
-          new SystemPrompt(rootCtx, 'systemPrompt')
-          const { ctx: presetCtx } = createScope(rootCtx, { preset: 'Hob' })
+          /** ⚠ 宿主 0.3.0-rc.4：SystemPrompt 构造器改为 (ctx, config)，personaPrefix/Suffix 是 volatile ref。 */
+          new SystemPrompt(rootCtx, {
+            includeHarnessIdentity: false,
+            includeRuntimeContext: true,
+            personaPrefix: { get: () => '' },
+            personaSuffix: { get: () => '' },
+            toolOrder: [spMod.TOOL_ORDER_REST],
+          })
+          /** ⚠ 宿主 0.3.0-rc.4 的 createScope 签名是 (ctx, key, options)；旧写法 (ctx, object) 会让 scoped ctx 无 systemPrompt。 */
+          const { ctx: presetCtx } = createScope(rootCtx, 'preset', { preset: 'Hob' })
           const personaSp = presetCtx.systemPrompt
           personaSp.section({
             name: spMod.PERSONA_PREFIX_SECTION,
@@ -1704,6 +1712,7 @@ console.log(JSON.stringify({ evaluated, threw, degraded, warns }))
         } catch (e) {
           bad(`G-10 装配层判据抛错（${String(e?.message ?? e)}）⇒ 不按通过处理`
             + '\n      ⇒ ⛔ 跑不起来 ≠ 通过（`E-130/E-131` 同族）')
+          console.error('[G-10 stack]', e?.stack ?? e)
         }
       }
     }
@@ -2107,6 +2116,50 @@ console.log(JSON.stringify({ evaluated, threw, degraded, warns }))
   }
 }
 
+// ── G-17：FIX-E2 —— `permission.level` 历史兼容（设置面下线 + 隐藏字段）───────
+{
+  const p = []
+  const permBlock = (() => {
+    const start = cfgSrc.indexOf('permission: z.object({')
+    if (start < 0) return null
+    const marker = '}).default({})'
+    const at = cfgSrc.indexOf(marker, start)
+    return at < 0 ? null : cfgSrc.slice(start, at + marker.length)
+  })()
+  if (permBlock === null) p.push('`config.ts` 找不到 `permission: z.object({ … }).default({})` 段（配置面无历史兼容字段）')
+  else {
+    if (!/level:\s*z\.union\(/.test(permBlock)) p.push('permission.level 不是封闭 union（历史三档值会失去校验）')
+    const vols = [...stripComments(permBlock).matchAll(/\.volatile\(\)/g)].length
+    if (vols !== 0) p.push(`permission 段的 .volatile() 应为 0 次（FIX-E2：设置面下线）实测 ${vols}`)
+    else ok('G-17 ✓ permission 段零 `.volatile()` ⇒ 不进入 `volatileForm()`、不出现在设置表单（历史兼容隐藏字段）')
+  }
+  const iface = /export interface Config \{([\s\S]*?)\n\}/.exec(cfgSrc)
+  if (iface === null) p.push('抽不出 `Config` 接口 ⇒ 类型与 schema 无从对账')
+  else if (!/permission:\s*\{\s*level:\s*PermissionLevel/.test(iface[1])) {
+    p.push('`Config` 接口没有声明 `permission: { level: PermissionLevel }`（类型与 schema 未对齐）')
+  } else ok('G-17 ✓ `Config` 接口声明 `permission.level: PermissionLevel`（类型与 schema 对齐）')
+  if (!/permission:\s*\n\s*level:\s*ledger/.test(patchSrc)) {
+    p.push('`cordis.patch.yml` 缺 `permission.level` 兼容声明（旧 profile 会失去默认值）')
+  } else ok('G-17 ✓ `cordis.patch.yml` 仍保留 `permission.level: ledger` 历史声明值')
+  const sCode = stripComments(settingsClientSrc)
+  if (/path:\s*\[\s*['"]permission['"]\s*,\s*['"]level['"]\s*\]/.test(sCode)) {
+    p.push('`settings.ts` 仍有 `[\'permission\', \'level\']` 写入路径 ⇒ 设置面下线没做干净')
+  } else ok('G-17 ✓ 设置绑定零 `permission.level` 写入路径（写入口已移除）')
+  if (panelSrc.includes("'perm.")) p.push('`settings-panel.tsx` 仍残留 `perm.*` 词条（面板已不渲染权限卡）')
+  else ok('G-17 ✓ 设置面板零 `perm.*` 词条（不再有权限控制面）')
+  const toolsSrc = readFileSync(join(root, 'src', 'preset', 'tools.ts'), 'utf8')
+  if (stripComments(toolsSrc).includes('permissionLevel(')) {
+    p.push('`preset/tools.ts` 直接调用 `permissionLevel(...)` ⇒ permission.level 出现行为消费方')
+  } else ok('G-17 ✓ 预设工具零 `permissionLevel(...)` 调用（无行为消费方；只用服务名存在性检查）')
+  /** 负向对拍：给 permission.level 加回 `.volatile()` ⇒ 必须命中。 */
+  const broken = permBlock === null ? '' : cfgSrc.replace(permBlock, permBlock.replace(/\.default\('ledger'\)/, ".default('ledger').volatile()"))
+  const brokenBlock = /permission: z\.object\(\{[\s\S]*?\}\)\.default\(\{\}\)/.exec(broken)?.[0] ?? ''
+  const brokenVols = [...stripComments(brokenBlock).matchAll(/\.volatile\(\)/g)].length
+  if (brokenVols !== 1) bad('N-G17 · 负向对拍**没咬住**：给 permission.level 加回 `.volatile()` ⇒ 检测器仍不命中')
+  else if (p.length === 0) ok('N-G17 ✓ 负向对拍（给 permission.level 加回 `.volatile()` ⇒ 必红）')
+  for (const x of p) bad('G-17 · ' + x)
+}
+
 // ── 输出 ────────────────────────────────────────────────────────────────
 console.log('配置面一致性核对 · dsh-hob（schema ↔ cordis.patch.yml ↔ 设置面板）')
 console.log('schema :', CONFIG_TS)
@@ -2192,40 +2245,45 @@ console.log('')
         + '`tools.ts` 里提到它的注释全部带「已退役」标注（O-14：⛔ 注释不许指向不存在的代码）')
     } else for (const x of p) bad(`G-14 · ${x}`)
   }
-// ── G-15：O-16 —— 四个「零 UI 调用方但有意保留」的函数必须有标注 ─────────────
+// ── G-15：O-16 —— 「零 UI 调用方但有意保留」的写入口必须有标注（FIX-E2 收窄）──
 //
-//  ⚠ 改前：writePermissionLevel / readPermissionLevel / writeWorkMode / readWorkMode
-//    在 settings-panel.tsx 里的引用**全是注释**（零真实调用），而 check:config 的
-//    G-7/G-8 钉着它们的**实现纪律** ⇒ 读的人分不清「有意保留」与「忘删」。
-//  ⚠ 本条**不要求删**（它们写的是仍活跃的配置字段，删了迁移路径无从执行）；
-//    只要求**把状态写清**。
+//  ⚠ 2026-12-19 FIX-E2：`permission.level` 已从设置面下线、无行为消费方 ⇒
+//    `writePermissionLevel` / `readPermissionLevel` 两个写入口已删除（⛔ 不是漏删）。
+//    本条只剩 `workMode` 的两个函数：它们写的是仍活跃的配置字段，必须保留并标注。
 {
   const src = readFileSync(join(root, 'src', 'client', 'settings.ts'), 'utf8')
   const p = []
   /** ⚠ 锚定**函数定义**，⛔ 不锚第一次出现的名字（说明块里也有这个名字）。 */
-  const i = src.indexOf('export async function writePermissionLevel(')
-  if (i < 0) p.push('找不到 writePermissionLevel ⇒ 失去基准')
+  const i = src.indexOf('export async function writeWorkMode(')
+  if (i < 0) p.push('找不到 writeWorkMode ⇒ 失去基准')
   else {
     const head = src.slice(Math.max(0, i - 3000), i)
     if (!head.includes('UI 零调用方') || !head.includes('有意保留')) {
-      p.push('settings.ts 的四个函数上方没有「UI 零调用方但有意保留」的说明 ⇒ 读的人会以为是忘删')
+      p.push('settings.ts 的 workMode 两个函数上方没有「UI 零调用方但有意保留」的说明 ⇒ 读的人会以为是忘删')
     }
-    if (!head.includes('config.permission.level') && !head.includes('config.workMode.mode')) {
+    if (!head.includes('config.workMode.mode')) {
       p.push('说明里没有点名「配置字段仍活跃」这个理由')
     }
     if (!head.includes('G-7') && !head.includes('G-8')) {
       p.push('说明里没有点名「机检 G-7/G-8 钉着实现纪律」这个理由')
     }
   }
-  /** ③ 反向：这四个函数**必须还在**（⛔ 不许被「清理未使用」顺手删掉）。 */
-  for (const fn of ['writePermissionLevel', 'readPermissionLevel', 'writeWorkMode', 'readWorkMode']) {
+  /** ③ 反向：workMode 的两个函数**必须还在**（⛔ 不许被「清理未使用」顺手删掉）。 */
+  for (const fn of ['writeWorkMode', 'readWorkMode']) {
     if (!new RegExp('export (async )?function ' + fn + '\\(').test(src)) {
       p.push(fn + ' 被删了 ⇒ 旧会话迁移路径失去写入口（O-16 的处理口径是「保留+标注」，⛔ 不是删）')
     }
   }
-  if (p.length === 0) {
-    ok('G-15 ✓ **负向对拍**：四个「零 UI 调用方」函数**仍在**且有「有意保留 + 理由」标注'
-      + '（O-16：⛔ 不为了消掉未使用而删 —— 它们写的是仍活跃的配置字段）')
+  /** FIX-E2 反向：permission 的两个写入口**必须已删除**（设置面已下线，留着就是无效写路径）。 */
+  const probeLeftover = (text) => ['writePermissionLevel', 'readPermissionLevel'].filter((fn) => new RegExp('export (async )?function ' + fn + '\\(').test(text))
+  const leftover = probeLeftover(src)
+  if (leftover.length > 0) p.push('permission 写入口仍残留：' + leftover.join(' / ') + '（FIX-E2 已把 permission.level 从设置面下线，⛔ 不该再有写入口）')
+  /** 负向对拍：往假源码里塞回一个 permission 写入口 ⇒ 检测器必须命中。 */
+  const fake = src + '\nexport async function writePermissionLevel(\n'
+  if (probeLeftover(fake).length !== 1) bad('N-G15 · 负向对拍**没咬住**：塞回 writePermissionLevel ⇒ 检测器仍不命中')
+  else if (p.length === 0) {
+    ok('G-15 ✓ **负向对拍**：workMode 两个「零 UI 调用方」函数**仍在**且有「有意保留 + 理由」标注；'
+      + 'permission 的两个写入口已删除（塞回一个 ⇒ 必红）')
   } else for (const x of p) bad('G-15 · ' + x)
 }
 // ── G-16：O-17 —— 导出但**零引用**的符号必须被删（或显式标注保留理由）──────

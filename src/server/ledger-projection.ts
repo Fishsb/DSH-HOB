@@ -156,6 +156,8 @@ export interface VerifyFact {
   sendBackTo?: 'back-to-requirement' | 'back-to-plan' | 'back-to-task'
   waiverSource?: string
   waivedBy?: string
+  /** V-01（2026-12-20）：豁免理由 —— 与 C-26 / verificationReady 的三件套同口径。 */
+  waiverReason?: string
   /**
    * ⚠ 2026-11-25（P0）：**技术验证的证据条目** —— 投影时落成 EVD 单元（全仓此前没有写入口）。
    *   形状照 `verificationReady` 的判据：command+exitCode / artifact / reading 三者取其一。
@@ -574,9 +576,22 @@ function verifyOps(units: readonly ProjectionUnitLike[], fact: VerifyFact): Proj
     return { key, ops: [], undecidable: `task ${task.id} 缺正整数 revision ⇒ 无法绑定技术验证` }
   }
   if (text(fact.verifier) === '') return { key, ops: [], undecidable: '技术验证缺 verifier ⇒ 不落账' }
-  if (arr(fact.basis).length === 0) return { key, ops: [], undecidable: '技术验证缺依据 ⇒ 不落账' }
-  if (fact.verdict === 'waived' && (text(fact.waiverSource) === '' || text(fact.waivedBy) === '')) {
-    return { key, ops: [], undecidable: '技术验证豁免缺来源或批准人 ⇒ 不落账' }
+  /**
+   * ── **V-01（2026-12-20）：合法 waived 不要求 basis** ─────────────────────
+   *   改前这里对 waived 也要求 basis 非空 ⇒ 即使 C-26 三件套齐全，投影也落不出
+   *   「无证据豁免」；而 C-25 的 basis 要求已在视图侧豁免。
+   *   ⇒ 只有 pass / send-back 需要 basis；waived 由三件套把关。
+   */
+  if (fact.verdict !== 'waived' && arr(fact.basis).length === 0) return { key, ops: [], undecidable: '技术验证缺依据 ⇒ 不落账' }
+  if (fact.verdict === 'waived') {
+    const missing = [
+      ['waiverSource', text(fact.waiverSource)],
+      ['waivedBy', text(fact.waivedBy)],
+      ['waiverReason', text(fact.waiverReason)],
+    ].filter(([, v]) => v === '').map(([k]) => k)
+    if (missing.length > 0) {
+      return { key, ops: [], undecidable: '技术验证豁免必须记录 ' + missing.join(' / ') + ' ⇒ 不落账' }
+    }
   }
   if (fact.verdict === 'send-back' && text(fact.sendBackTo) === '') {
     return { key, ops: [], undecidable: '技术验证退回缺目标阶段 ⇒ 不落账' }
@@ -674,7 +689,7 @@ function verifyOps(units: readonly ProjectionUnitLike[], fact: VerifyFact): Proj
         ...(text(fact.newRiskReason) === '' ? {} : { new_risk_reason: text(fact.newRiskReason) }),
         ...(fact.verdict === 'send-back' ? { send_back_to: text(fact.sendBackTo) } : {}),
         ...(fact.verdict === 'waived' ? {
-          waiver_source: text(fact.waiverSource), waived_by: text(fact.waivedBy),
+          waiver_source: text(fact.waiverSource), waived_by: text(fact.waivedBy), waiver_reason: text(fact.waiverReason),
         } : {}),
         source: '运行态投影：独立技术验证',
         projection_key: key,

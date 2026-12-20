@@ -3038,7 +3038,7 @@ export function StagesPanel(props?: {
   React.useEffect(() => {
     setSelectedReqId(undefined)
     defaultAppliedRef.current = false
-    setExpanded(new Set())
+    setExpanded((selectedCurrentStep === null || selectedCurrentStep === undefined || (selectedPipeline?.gate !== null && selectedPipeline?.gate !== undefined)) ? new Set() : new Set([selectedCurrentStep]))
     /**
      * ⚠⚠ **必须一起清 `itemDetails`**（T-16）。
      *   它按**裸 ID** 为键（R-001 / TSK-001 每本账都从 001 起）⇒ 不清的话，

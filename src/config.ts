@@ -164,6 +164,17 @@ export interface Config {
   workMode: {
     mode: import('@deepseek-ai/cordis').Volatile<WorkMode>
   }
+  /**
+   * 「可读权限控制」的**历史兼容字段**（FIX-E2）。
+   *
+   * ⚠ 已从设置面下线：子字段**不标** `.volatile()` ⇒ `volatileForm()` 不会投影它，
+   *   设置页不再出现这个旋钮；保留它只为兼容旧 profile 里已存在的值。
+   * ⚠ 今天**没有行为消费方**，也不是迁移来源 —— 真正生效的档位按会话读
+   *   `hobSessionPolicy`。详见 schema 里 `permission` 段与 `permissionLevel()` 的注释。
+   */
+  permission: {
+    level: PermissionLevel
+  }
 }
 
 export const Config = z.object({
@@ -337,31 +348,32 @@ export const Config = z.object({
   }).default({}),
 
   /**
-   * 「可读权限控制」（2026-10-14 第 144 轮 · 用户裁定「档3 要真硬机制」+「档2不给，档3的都给」；
- *   **2026-10-17 由「权限档位」改名而来** —— ⚠ 只改名，⛔ 不扩权、⛔ 不改内部取值）。
+   * 「可读权限控制」的**历史兼容字段**（2026-10-14 第 144 轮；2026-10-17 改名；
+   *   **2026-12-19 FIX-E2 从设置面下线**）。
    *
-   * ── ⚠⚠ **2026-10-24 订正：本节描述的是"历史存档"，不是"当前生效的档位"** ──────
-   *   改前的说法（**已作废**）：「档位要求改完即生效、不必重启」「已开的会话在下一次
-   *   模型 step 就按新档位走」。⚠ 那句在 `REQ-04`（2026-10-22）之后**不成立**：
-   *   运行期档位已改为**按会话**读 `hobSessionPolicy`
-   *   （`src/modules/session-policy-service.ts` / `src/server/session-policy.ts`），
-   *   而本字段的**消费方为 0**：唯一取它的是入口 provide 的 `PERMISSION_SERVICE`，
-   *   那个服务的消费者只剩 `src/preset/tools.ts:277` 的**存在性检查**（取名字、判在不在），
-   *   **取到的值从不参与任何判定**。
-   *   ⇒ 改这一档**对任何会话都没有行为影响**（⛔ 不是"改完即生效"，也⛔ 不是
-   *   "重启后生效" —— 是**没人读**）。
+   * ── 它今天是什么（⚠ 逐条可核，⛔ 不许再写"改完即生效"）─────────────────
+   *   · **不是当前生效档**：运行期档位按**会话**读 `hobSessionPolicy`
+   *     （`src/modules/session-policy-service.ts` / `src/server/session-policy.ts`）；
+   *   · **不是迁移取值来源**：旧会话迁移只搬「推进方式」（`legacyModeSnapshot`），
+   *     档位按 `opts.floorLevel` = `DEFAULT_PERMISSION_LEVEL`（`ledger`）落库
+   *     （`src/server/session-policy.ts:1020` / `:1081`）—— 一次都没读 `permission.level`；
+   *   · **没有行为消费方**：`permissionLevel(config)` 的唯一调用点是入口
+   *     `ctx.provide(PERMISSION_SERVICE, …)`，而 `PERMISSION_SERVICE` 的消费方只剩
+   *     `src/preset/tools.ts` 的**存在性检查**（取名字、判在不在），取到的值从不参与判定。
+   *   ⇒ 改这个值对任何已开会话、任何新建会话都没有行为影响。
    *
-   * ── ⚠⚠ **它到底还是不是"迁移取值来源"（2026-10-24 二次订正：不是）** ─────────
-   *   上面那段初稿曾写"保留只为旧会话迁移时读当年取值"。**逐行核实后：今天不成立** ——
-   *   `src/session-policy-service.ts` 的迁移只抓**工作方式**
-   *   （`legacyModeSnapshot` ← `hobWorkMode`），而迁移记录的 **档位** 直接取
-   *   `opts.floorLevel` = `DEFAULT_PERMISSION_LEVEL`（`'ledger'`，见
-   *   `src/server/session-policy.ts:1020` / `:1081`）—— **一次都没读 `permission.level`**。
-   *   ⇒ 诚实的表述是：**它今天没有任何消费方，也不是迁移来源**；
-   *     留它是因为 ①面板写入路径与 `check:config` 的 B/G 组钉着这个键、
-   *     ②摘掉会让 `permission` 组整组从表单里消失（见下"为什么仍保留 `.volatile()`"）。
-   *   ⚠ 若将来要把"旧全局档"真正迁进来，那才是它变成"取值来源"的时刻 ——
-   *     **到那时再改这段说明，⛔ 不许提前写成已经做了**（本单的错误就是这种提前声称）。
+   * ── 那为什么还保留 `permission.level`（⛔ 不删）────────────────────────
+   *   ① 旧 profile 里可能已存这个值：schemastery 对未知键原样保留，但整组删掉会让
+   *      旧配置面没有一处能表达这个历史值（读旧记录 / 旧日志会失真）；
+   *   ② 它是 `PERMISSION_SERVICE` 这条**既有兼容面**的取值来源 —— 当前没人消费值，
+   *      但服务名与 provide 结构是老实例行为的一部分（`check:config` 的 G-11 钉着缺席必须 throw）。
+   *   ⇒ 保留字段；**不再标 `.volatile()`** ⇒ 不出现在设置表单里（**历史兼容 / 隐藏字段**）。
+   *
+   * ── 形状（⚠ 2026-12-19 起与 `spawn` / `workMode` 不同）──────────────────
+   *   · 父对象 `permission` **不标** `.volatile()`；
+   *   · 子字段 `level` **也不标** —— 整组不进入 `volatileForm()`，设置页不再显示。
+   *   ⚠ 若将来要让它重新可改，必须先证明有真实消费方，再同时恢复 volatile 与写入路径；
+   *   ⛔ 不许只把 `.volatile()` 加回来（那会让一个无效旋钮重新出现在设置页）。
    *
    * ── 三档的含义（⚠ 现在只是**词义说明**，用于读旧记录 / 旧日志）──────────────
    *   · `ledger`（账本，默认）= **只读自己的账本 + 网络**，看不到项目工作区的文件；
@@ -372,25 +384,12 @@ export const Config = z.object({
    *     （不声明 + 不注册 —— 见 `src/preset/tools.ts` 的三档表与哨兵）。
    *   ⚠ 真正生效的档位由**每个会话自己的策略记录**决定（同上两个文件）。
    *
-   * ── 形状（与 `spawn` 同形，**不是**随手选的）──────────────────────
-   *   · 父对象 `permission` **不标** `.volatile()`；
-   *   · 子字段 `level` **标** `.volatile()`。
-   *   理由与 `spawn` 那段完全同源（父子同标会抛 `ValidationError`；
-   *   写入路径必须逐级 volatile，故设置面**必须写 `['permission','level']`**）。
-   *
-   * ── 为什么仍保留 `.volatile()`（⚠ 与"它还生效"无关）──────────────────
-   *   ① 面板写入路径（`['permission','level']`）与 `check:config` 的 B/G 组钉着这个键；
-   *   ② 摘掉会让 `volatileForm()` 少一个字段 ⇒ `permission` 组整组从表单里消失。
-   *   ⚠ **不是**"为了迁移取值"（见上方二次订正：今天没有迁移在读它）。
-   *   ⇒ 保留字段 + **把描述改准**，⛔ 不是"留着让人以为能改"。
-   *
-   * ── 为什么是 `z.union([z.const(…), …])` 而不是 `z.string()` ─────────
-   *   `z.string()` 在设置面会退化成**自由文本输入**（用户能填出三档之外的值）；
-   *   `z.union` 的 const 列表在宿主 form 里是**选项**形态（`volatileForm` 保留
-   *   `{type:'union', list:[{type:'const',value}…]}`）⇒ 用户只能三选一。
+   * ── 为什么仍用 `z.union([z.const(…), …])` 而不是 `z.string()` ─────────
+   *   旧 profile 里存进来的三档值必须继续通过校验；`z.union` 把取值限制在封闭集里，
+   *   `z.string()` 会让历史脏值也通过。⚠ 它今天不投影到设置面（不标 volatile）。
    *
    * ── ⛔ 不许改成顶层标量 ─────────────────────────────────────────────
-   *   顶层标量（`permission: z.string()`）会让 `volatileForm` 返回 `undefined`
+   *   顶层标量（`permission: z.string()`）会让 `volatileForm()` 返回 `undefined`
    *   ⇒ **整个本插件分区在设置页静默消失**（宿主不报错）。
    *   `check:config` 的 B 组对此有断言（子键集合双向比对 + 顶层组必须双向在位）。
    */
@@ -401,33 +400,20 @@ export const Config = z.object({
       z.const('workspace'),
     ]).default('ledger')
       /**
-       * ⚠⚠ **2026-10-24 订正：这不是"活配置"**（原描述宣称"改完即生效"，实测不成立）。
+       * ⚠⚠ **2026-12-19 FIX-E2：这里从设置面下线，只作历史兼容。**
        *
        * ── 现状（逐条可核）─────────────────────────────────────────────────
-       *   · `permissionLevel(config)` 的**唯一消费方**是入口
-       *     `src/index.ts:117` 的 `ctx.provide(PERMISSION_SERVICE, () => permissionLevel(config))`；
-       *   · 而 `PERMISSION_SERVICE` 的消费方**只剩一处"存在性检查"**：
-       *     `src/preset/tools.ts:277` 的 `serviceNameOf('PERMISSION_SERVICE')`（取名字、判在不在），
-       *     **取到的档位值从不参与任何判定** —— 真正的按会话档位来自
-       *     `hobSessionPolicy`（`src/modules/session-policy-service.ts`）。
-       *   · ⇒ 在设置面改这一档，**对任何已开会话、任何新建会话都没有行为影响**
-       *     （⛔ 不是"改完即生效"，也⛔ 不是"重启后生效"——是**没人读**）。
+       *   · 不是当前生效档：按会话读 `hobSessionPolicy`；
+       *   · 不是迁移来源：迁移只搬「推进方式」，档位按 `floorLevel` 落库；
+       *   · 没有行为消费方：`PERMISSION_SERVICE` 只剩存在性检查，取到的值不参与判定。
+       *   ⇒ 改这一档对任何会话都没有行为影响。
        *
-       * ── 那为什么保留这个字段（⛔ 不删）──────────────────────────────────
-       *   ⚠ **不是因为"迁移要用"** —— 核实过：迁移只搬「推进方式」，
-       *     档位按 `floorLevel`（最低档）落库（`src/server/session-policy.ts:1020` / `:1081`），
-       *     **一次都没读这里**。保留它的真实理由只有两条：
-       *     ① 面板写入路径（`['permission','level']`）与 `check:config` 的 B/G 组钉着这个键；
-       *     ② 摘掉会让 `permission` 组整组从表单里消失（`volatileForm()` 少字段）。
-       *   ⇒ 保留字段、**把描述改准**：它是"旧全局档的历史存档"，⛔ 既不是当前生效档位、
-       *     也不是迁移来源。⚠ 将来真要做"旧全局档迁移"时，**那时**再把它接成取值来源
-       *     并同步改这一段 —— ⛔ 不许提前声称（本单要治的就是这种"描述比实现多走一步"）。
-       *
-       * 形状（父不标 + 子标 volatile）**一个字不许动**：删/改形状会让
-       * `volatileForm()` 少一个字段，甚至让整个分区从设置面消失（见本段上方注释）。
+       * ── 那为什么保留（⛔ 不删）──────────────────────────────────────────
+       *   旧 profile 可能已存这个值；保留字段并**不标 `.volatile()`**，
+       *   让旧配置继续通过校验，同时不再出现在设置表单里。
+       *   ⛔ 不要为了"消掉未使用"删字段；也⛔ 不要把 volatile 加回来造一个无效旋钮。
        */
-      .description('⚠ 历史存档值（**不是**当前生效档，也**不是**迁移来源）：本插件自 REQ-04 起按**会话**读档（hobSessionPolicy），而迁移只搬「推进方式」、档位按最低档落库 —— 所以这个字段**今天没有任何消费方**，改它不会影响任何会话。三档含义仅作历史说明：账本 = 只读自己的账本与网络；文档 = 另可读工作区的 .md；完全 = 另可读工作区任意文件（含代码与图片）、可跨文件搜索。⚠ 任何一档都' + CAPABILITY_RED_LINE_ZH + '。保留它只为「面板写入路径 + 设置面分组可见性」两件既有契约。')
-      .volatile(),
+      .description('⚠ **历史兼容值（已从设置面下线）**：不是当前生效档，也不是迁移来源；今天没有任何行为消费方 —— 改它不会影响任何会话。真正生效的是**每会话策略**（hobSessionPolicy）。三档含义仅作历史说明：账本 = 只读自己的账本与网络；文档 = 另可读工作区的 .md；完全 = 另可读工作区任意文件（含代码与图片）、可跨文件搜索。⚠ 任何一档都' + CAPABILITY_RED_LINE_ZH + '。保留它只为兼容旧 profile 里已存在的值。'),
   }).default({}),
 
 
@@ -629,8 +615,8 @@ export { PERMISSION_LEVELS, DEFAULT_PERMISSION_LEVEL, type PermissionLevel }
 /**
  * 读出 `permission.level` 的档位（`ledger` / `project` / `workspace` —— ⚠ 内部取值，⛔ 不是显示名）。
  *
- * ⚠⚠ **2026-10-24 订正：这个值当前【没有消费方】** ──────────────────────────
- *   · 唯一调用点是入口 `src/index.ts:117`
+ * ⚠⚠ **2026-10-24 订正：这个值当前【没有消费方】**（2026-12-19 FIX-E2 复核仍成立）────
+ *   · 唯一调用点是入口 `src/index.ts:162`
  *     （`ctx.provide(PERMISSION_SERVICE, () => permissionLevel(config))`）；
  *   · 而 `PERMISSION_SERVICE` 的消费者只剩 `src/preset/tools.ts:277` 的**存在性检查**
  *     ⇒ **返回的档位值从不参与任何判定**（真正生效的档位走 `hobSessionPolicy`）。
@@ -638,11 +624,10 @@ export { PERMISSION_LEVELS, DEFAULT_PERMISSION_LEVEL, type PermissionLevel }
  *     （⚠ 今天**连迁移都不读它** —— 迁移只搬「推进方式」，档位按 `floorLevel` 落库）。
  *     ⛔ 别再按"改完即生效"或"迁移要用"来描述它。
  *
- * ── 为什么仍必须是**函数**、且调用方**每次现读** ─────────────────────────
- *   `permission.level` 标了 `.volatile()` ⇒ 运行时是 **ref 对象**
- *   ⇒ 若在挂载时读一次存起来，连"取到 ref 还是取到值"都会错（直读 `config.permission.level`
- *     会拿到 ref 对象，**恒 truthy 且不报错**）。
- *   ⚠ 这条纪律与"值有没有人消费"无关：**解 ref 的正确性**仍然必须靠现读。
+ * ── 为什么仍必须是**函数** ─────────────────────────────────────────────
+ *   `permission.level` 已**不标** `.volatile()`（2026-12-19 FIX-E2：历史兼容隐藏字段），
+ *   运行时是普通值；本函数仍用 `deref()` 兼容旧实例 / 旧配置对象里可能残留的 ref 形态。
+ *   ⚠ 这条纪律与"值有没有人消费"无关：解 ref 的正确性仍然必须保留。
  *
  * ── 兜底口径（fail-closed）────────────────────────────────────────────
  *   读不出来 / 不是三档之一 / 抛异常 ⇒ 一律归到**最保守**的 {@link DEFAULT_PERMISSION_LEVEL}
@@ -730,5 +715,4 @@ export function workMode(config: unknown): WorkMode {
     return DEFAULT_WORK_MODE
   }
 }
-
 

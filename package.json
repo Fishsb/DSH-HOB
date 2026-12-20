@@ -47,7 +47,7 @@
     "kit/parts"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && npm run build:client && node scripts/write-build-stamp.mjs",
+    "build": "node -e \"require('node:fs').rmSync('lib',{recursive:true,force:true})\" && tsc -p tsconfig.json && npm run build:client && node scripts/write-build-stamp.mjs",
     "build:client": "tsdown --config tsdown.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit",
     "verify": "npm run build && npm run check",
@@ -62,6 +62,8 @@
     "check:stages-dom": "node scripts/check-stages-panel-dom.mjs",
     "check:tasks-progress": "node scripts/check-tasks-progress.mjs",
     "check:tasks-route-http": "node scripts/probe-tasks-route-http.mjs",
+    "probe:hob-browser": "node scripts/probe-hob-browser.mjs",
+    "probe:hob-write-route-http": "node scripts/probe-hob-write-route-http.mjs",
     "check:orch": "node scripts/check-orch-state.mjs",
     "check:client": "node scripts/check-client-deps.mjs",
     "check:gitignore": "node scripts/check-gitignore.mjs",
@@ -69,6 +71,8 @@
     "check:rounds": "node scripts/check-rounds-records.mjs",
     "check:readings": "node scripts/check-readings-citable.mjs",
     "check:build": "node scripts/check-build-sync.mjs",
+    "check:build:strict": "node scripts/check-build-sync.mjs --strict-instance",
+    "check:doc-shape": "node scripts/check-doc-shape-cli.mjs",
     "check:profile": "node scripts/check-profile-assembly.mjs --self-check && node scripts/check-profile-assembly.mjs",
     "check:selfwake": "node scripts/probe-selfwake-e2e.mjs --selftest && node scripts/probe-selfwake-e2e.mjs",
     "check:redeliver": "node scripts/check-redeliver.mjs",
@@ -120,14 +124,17 @@
     "@deepseek-ai/schemastery": "^3.18.2"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-system-prompt": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.1",
-    "@deepseek-ai/schemastery": "3.19.0",
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-util-values": "0.3.0-rc.4",
+    "@deepseek-ai/schemastery": "3.20.1",
     "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
     "jsdom": "25.0.1",
+    "playwright": "1.66.1",
     "react": "^19.0.0",
     "react-dom": "19.3.1",
     "tsdown": "^0.15.12",
@@ -137,11 +144,11 @@
     "bundle": {
       "//": [
         "第 1 项 = 插件本体（模块开关等）。",
-        "第 2/3 项 = 两个 Agent 预设声明（M2）。",
+        "第 2 项 = Agent 预设声明（M2）。",
         "⚠ 预设的 patch 文件必须**列在这里**（本插件包内相对路径），不要另外把",
         "  preset/dsh-hob 目录单独加进 profile 的 dsh.profile.bundles ——",
         "  那会让两个 patch 挂载两次，宿主 loader 因 entry id 重复而崩。",
-        "⚠ 顺序有意义：本体在后两份之前，预设行引用本包 ./preset/tools 时包已解析。"
+        "⚠ 顺序有意义：本体在前、预设声明在后，预设行引用本包 ./preset/tools 时包已解析。"
       ],
       "patch": [
         "./cordis.patch.yml",

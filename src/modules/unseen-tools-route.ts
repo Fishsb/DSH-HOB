@@ -3,10 +3,10 @@
  *
  * ══ 它是什么 ═══════════════════════════════════════════
  *   `POST /api/dsh-hob/unseen-tools` ⇒ `{ ok, count, names, summary, items }`
- *   数据源 = `src/preset/tools.ts` 的 `UNSEEN_SEEN`（**装配期 `reportUnseen` 写、本路由只读**）。
+ *   数据源 = `src/server/unseen-tools-registry.ts`（**装配期 `reportUnseen` 写、本路由只读**）。
  *
  * ══ 凭什么给它开一条路由（三条，缺一条就不该有）══════════════════
- *   ① **只读**：本文件**零写操作**。`__unseenToolsOf()` 只回快照，
+ *   ① **只读**：本文件**零写操作**。`unseenToolsOf()` 只回快照，
  *      ⛔ 不清空、不重置、不写 `DEGRADED_CAPABILITIES`。
  *   ② **0 条也说出来**：`describeUnseen([]).summary` = 「0 条 —— …（⚠ 这是**查过的读数**）」
  *      ⛔ 不是 `{}` / 空白 —— "空"与"没有"必须分得开（`E-172`）。
@@ -23,7 +23,7 @@ import {
   describeUnseen,
   type UnseenReport,
 } from '../shared/unseen-tools.ts'
-import { __unseenToolsOf } from '../preset/tools.ts'
+import { unseenToolsOf } from '../server/unseen-tools-registry.ts'
 
 export const name = 'dsh-hob-unseen-tools-route'
 
@@ -41,14 +41,14 @@ function json(status: number, body: unknown): Response {
 /**
  * 读一次（⚠ **纯读**：不接收参数、不认 sessionId —— 这是**进程级**读数，不是会话级）。
  *
- * ⚠ 为什么不吃 `sessionId`：`UNSEEN_SEEN` 是**进程级**的（`tools.ts` 模块层单例），
+ * ⚠ 为什么不吃 `sessionId`：登记表是**进程级**的（`server/unseen-tools-registry.ts` 模块层单例），
  *   按会话过滤会是**假装精确**（同一条记录其实属于整个进程）。
  *   ⇒ 路由**明确回进程级读数**，⛔ 不编一个"按会话"的假维度。
  */
 export function readUnseenReport(): UnseenReport {
   let names: readonly string[] = []
   try {
-    names = __unseenToolsOf()
+    names = unseenToolsOf()
   } catch {
     /** ⚠ 取不到（模块还没起来）⇒ 仍是**合法读数**：确实 0 条被记下过。 */
     names = []

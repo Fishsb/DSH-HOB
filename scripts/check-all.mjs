@@ -152,7 +152,16 @@ const root = resolve(here, '..')
  *   ⚠ 手工跑：`npm run check:tasks-route-http`；无对象档 = **exit 2（noObject，⛔ 不算通过）**。
  */
 // ⚠ `check:quick`（2026-11-20）：它**不是一族**（是 check:all 的少跑档，见 `parseSkipArg` 上方），
-const SELF = new Set(['check:all', 'check:preflight', 'check:tasks-route-http', 'check:quick'])
+const SELF = new Set([
+  'check:all',
+  'check:preflight',
+  'check:tasks-route-http',
+  'check:quick',
+  /** R-15：独立文档形态命令，复用 check:gitignore 的库；不是聚合族。 */
+  'check:doc-shape',
+  /** R-20：check:build 的部署判据模；由 check:build 的 --strict-source 背靠背覆盖，不单列族。 */
+  'check:build:strict',
+])
 
 /**
  * ── ⚠⚠ **族数下界（2026-10-24 · B 席 · 治"删一族也不红"）**──────────────────────
@@ -172,9 +181,9 @@ const SELF = new Set(['check:all', 'check:preflight', 'check:tasks-route-http', 
  *
  *   | 量 | 实测 | 说明 |
  *   |---|---|---|
- *   | `package.json` 的 `check:*` | **53** | 全部检查族（⚠ 2026-11-11 新增 `check:audit-status` / `check:architecture` / `check:judgement-index`） |
- *   | 其中**不进聚合**的 | **3** | `check:all`（本入口自身）· `check:preflight`（只体检不判定）· `check:tasks-route-http`（需活宿主，按需跑） |
- *   | `listFamilies()` 实际 | **50** | = 53 − 3，这才是 `FAMILY_FLOOR` 的分母 |
+ *   | `package.json` 的 `check:*` | **57** | 全部检查族（含按需 / 独立入口；以 `package.json` 实测为准） |
+ *   | 其中**不进聚合**的 | **6** | `check:all`（本入口自身）· `check:preflight`（只体检不判定）· `check:tasks-route-http`（需活宿主，按需跑）· `check:quick`（少跑档）· `check:doc-shape`（独立入口，复用 check-gitignore 的库）· `check:build:strict`（部署判据模） |
+ *   | `listFamilies()` 实际 | **51** | = 57 − 6，这才是 `FAMILY_FLOOR` 的分母 |
  *
  *   ⚠ **为什么必须写清分母**：改前这里写「为什么是 20」，而常量已是 45 —— **注释与值差了 25**。
  *     更要紧的是「余量」：改前 `FAMILY_FLOOR = 46`、实测 47 ⇒ **余量 2**
@@ -284,11 +293,15 @@ export const ASSERTION_FLOORS = new Map([
   // ⚠ 2026-11-08：100 → **101**（+1 = SC-0c 旧词迁移预演 / 落盘 / 映射）。
   // ⚠ 2026-11-16（批次 2）：114 → **116**（+2 = SC-41 回炉上限 + 它的阈值负向对拍）
   // 2026-11-23：116 → **128**（+6 = SC-33 批准作用域负向对拍/正例/重绑拒因×2；+5 = 其间补的 SC-31b/31c/32 等；⚠ 下界只许升 —— 删断言必须同步降界**并说明**）
-  ['check:stage-controls', 159],
+  // ⚠ 2026-12-19（FIX-D1/D2）：159 → **164**（+3 = D2 的 SC-52/53/54 生产接线；
+  //   +1 = SC-55 四类负向对拍；+1 = SC-56 waived/假引用的 G4 集成；⚠ 只准升）。
+  ['check:stage-controls', 164],
   // 2026-11-08（Pipeline v2）：14 条零余量 = G1/G2、内容摘要、revision、自批、
   // 回执、request-changes、写入守卫、clean cut、多需求逐条批准、阶段/面板接线、
   // RUN/ACC 任务修订绑定、未批准草稿可保存但不可推进、草稿待办不冒充用户闸门。
-  ['check:pipeline', 35],
+  // ⚠ 2026-12-19（FIX-D1/D2）：35 → **41**（+5 = R-07 四组 G3 探针 + R-08 旧修订 ACC；
+  //   +1 = PIPE-40 的 acceptance_ids 内容身份；⚠ 只准升）。
+  ['check:pipeline', 41],
   // 2026-11-10（统一准入 + 归档重建）：17 条零余量。
   ['check:ledger-lifecycle', 21],
   // 2026-11-08（Pipeline v3 risk policy）：10 条零余量。
@@ -303,7 +316,8 @@ export const ASSERTION_FLOORS = new Map([
   //   这条是真反证：改前两次并发投影都返回 ok，盘上却出现两条 RUN-001。
   // ⚠ 2026-11-08：11 → **12**（+1 = LP-9b pass ACC 必须通过 C-7/C-12，含负向对拍）。
   // ⚠ 2026-11-08：12 → **13**（+1 = LP-9c send-back 的真实入口可落账，同时守独立性）。
-  ['check:ledger-projection', 21],
+  // ⚠ 2026-12-19：21 → 23（LP-16b applyProjection fail-closed / LP-16c 坏 TOML unparseable）
+  ['check:ledger-projection', 23],
   // ⚠ 2026-11-04：面板族（真 DOM + 真路由处理体）。10 处零余量。
   // ⚠ 2026-11-09（推进方式三档落地）：11 → **13**
   //   （+2 = 计划创建时与当前会话档位分开显示 / 改档后旧计划仍按快照推进的说明）。
@@ -334,7 +348,8 @@ export const ASSERTION_FLOORS = new Map([
   // ⚠ 2026-11-11（架构健康化）：新增一族。8 处断言 = A 分层 + A 负向 + B 无环 + B 负向
   //   + C 规模 + C 负向 + D 单源 + D 负向（实测 8 处，零余量）。
   // ⚠ 同日追加 E 组（架构文档里的「文件:行号 符号」引用必须可核）⇒ 8 → 10。
-  ['check:architecture', 11],
+  // ⚠ 2026-12-19：11 → 10（两个文件上限收紧后“已小于登记值”的 skip 消失；减少的是跳过项，不是真实断言）
+  ['check:architecture', 10],
   // ⚠ 2026-11-11（业务逻辑清晰化）：新增一族。4 处 = ① 函数存在 + ② 位置可核 + ③ 无编外 + 负向对拍
   ['check:judgement-index', 4],
   ['check:archive', 7],
@@ -346,10 +361,10 @@ export const ASSERTION_FLOORS = new Map([
    *   ⚠ 这⛔ **不是「断言被摘掉」**：那条断言**仍然在代码里**，只是它守的条件当前不成立。
    *   ⚠ 反向证据：只要人为制造一个未引用键，它立刻回来（见 §112 的负向对拍）。
    */
-  ['check:client', 53],
+  ['check:client', 55],
   // ⚠ 2026-11-09（推进方式三档落地）：62 → **63**
   //   （+1 = G-13 弹窗三档说明 ↔ schema 描述同口径，含「删掉显式扇出必红」负向对拍）。
-  ['check:config', 67],
+  ['check:config', 74],
   //   ── 为什么下调（⚠ 是「合法地少一条」，不是为变绿）────────────────────
   //   `skeleton.enabled` 配置段按 `UD-159` 退役 ⇒ `config.ts` 的 schema 少了那个子字段,
   //   而本族的"形状 / 一一对应"断言按**字段数**计点 ⇒ **少 1 处是那件东西真没了**,
@@ -415,7 +430,8 @@ export const ASSERTION_FLOORS = new Map([
   //   +1 = `scripts/install-hooks.mjs` 进 MUST-TRACK（脚本落点正向断言逐条 ✓）
   //   +2 = 新增 V 组两条（`verify` 入口存在且含 build+check · 它的内存负向对拍）
   // ⚠ 2026-11-17（批次 5）：1201 → **1203**（+2 = review-briefs 的索引件与模板件进 MUST-TRACK）
-  ['check:gitignore', 1205],
+  // ⚠ 2026-12-19：1205 → 1206（新增 scripts/check-doc-shape-cli.mjs 的 MUST-TRACK 正向断言）
+  ['check:gitignore', 1222],  // FIX-G：+2（两个 probe:hob-* 探针纳入 MUST-TRACK）
   //   ⚠ 理由：本单在 `check-repo-rules.mjs` 新增 **`MV`** 断言「模板根上文档清单 == INIT 的复制清单」
   //     ⇒ 该族多 **1 处**（577 → 578）。⚠ **只升不降**。
   //   ⚠ ⚠ **为什么不是改已有的第 ⑥ 组**：`check-code-face.mjs` 的 ⑥ 组**两个方向都不咬**（本单实测三段）——
@@ -751,7 +767,8 @@ export const ASSERTION_FLOORS = new Map([
   // ⚠ 2026-11-02（P41/R22 · `TASK-R22.md` §一）：249 → **251**（+2 = `⑤o-6` 正向 + `⑤o-7` 负向对拍）。
   // 沿革：… → 253（2026-11-06）→ 279（2026-11-07 块集化）→ **281**（2026-11-09：+2 =
   //   实质派活必须登记回传 / 门禁拒绝后不许改投单向通知）；⚠ 只准升。
-  ['check:presets', 282],
+  // ⚠ 2026-12-19：282 → 283（R-13 permission-tiers 重复文件不得存在）
+  ['check:presets', 283],
   //   本轮理由 = 新增 **⑤p 组**（"**何时才允许拿问题打扰用户**"落进契约两面）：
   //     · ① 契约正文含八组稳定短语（8 组 · 22 条：四条准入 + 六类禁问 + 难度非判据 + 问法五要素）
   //     · ② **人读版**引文块同样含全部短语（⛔ 不许只手改机器读版）
@@ -902,7 +919,8 @@ export const ASSERTION_FLOORS = new Map([
   //   ① 真 id ⇒ 绿 ② 真路径 ⇒ 绿 ③ 假路径 ⇒ 必红 ④ 假 id ⇒ 必红 ⑤ 没拿到检查器 ⇒ 按红）。
   ['check:ledger', 131],
   // ⚠ 2026-11-08：9 → **12**（+2 结构写入门禁 / +1 未批准草稿可写 / +G1/G2 正反对照）。
-  ['check:ledger-write-policy', 18],
+  // ⚠ 2026-12-19：18 → 20（R-01 任意 unit 伪造 stage-approval / R-05 任意平铺文件名）
+  ['check:ledger-write-policy', 20],
   // ⚠ **2026-10-31 P41/R3 新增**：收敛检查 K-1..K-6 + K-0 前置 + 12 条负向对拍/正向对照
   //   = **13 条实测**（`K-0` + 每个 change 一条 `K-ALL` + 11 条对拍）。
   //   ⚠ 下界取 **13**（K-0 + 11 条对拍 + 至少一条 K-ALL）；索引里 change 条数变多时本族只会更绿。
@@ -926,9 +944,12 @@ export const ASSERTION_FLOORS = new Map([
   // ⚠ 2026-11-02（P3）：持久效果队列 8 条正向 + 2 条负向对拍 = 实测 10。
   // ⚠ 2026-11-02（Project Hub · single-writer）：+ Q-9 同进程复用 + N-Q3 独占锁拒绝 = 实测 12。
   // ⚠ 2026-11-02（crash recovery）：+ Q-10 陈旧锁接管 + N-Q4 三档 fail-closed = 实测 14。
-  ['check:effects', 14],
+  // ⚠ 2026-12-19（FIX-E1）：+ N-Q5 persist 失败必须返回 ok:false/error/pending = 实测 15；
+  //   N-Q1 坏 JSON 从“空队恢复即通过”改为**隔离+recovered+原字节**断言（防假绿）。
+  ['check:effects', 15],
   // ⚠ 2026-11-02（Project Hub · transactional handoff）：4 条正向 + 1 条负向对拍 = 实测 5。
-  ['check:handoff-effects', 5],
+  // ⚠ 2026-12-19（FIX-E1）：+ H-4 无匹配不误判 + N-H2 refusal + N-H3 wrote:false 两条负向对拍 = 实测 8。
+  ['check:handoff-effects', 8],
   // ⚠ 2026-11-02（Project Hub · work state）：九态 9 + 事件去重 1 + 线程合并 2 + 负向对拍 4
   //   + 最新 ACC 判决 6（旧退回→新通过 / 旧通过→新退回 / 多条缺时刻 / 同刻冲突 /
   //     需求两路独立 / 单条缺时刻仍是确定判决）= 实测 23。
@@ -959,7 +980,7 @@ export const ASSERTION_FLOORS = new Map([
   //     这条零余量本身由 `check:workflow` 的 **N-F1e** 反过来核 —— 它读的就是这个数）。
   // ⚠ 2026-11-07：F14「回复契约三处互核」+ F1 的回复形态契约校验（恰好 3 种 /
   //   字段齐全 / 长度下限 / 不得照抄 source）⇒ 实测 33，零余量。
-  ['check:workflow', 34],
+  ['check:workflow', 35],
   // ⚠ `check:build` 不在此表：它的"处"是**读数行**、分母不同（`per-reading-line`），
   //   与逐条断言不可比 —— 把它塞进这张表就是本仓明令禁止的"混量纲"。
 ])
@@ -1220,9 +1241,11 @@ export function verdict(results) {
    *   语义 = "没有基准 / 没跑起来"，**修法是补基准**（与 `crashed` 分开）。
    */
   const notRun = results.filter((r) => r.code !== 0 && r.code !== 1 && r.code !== CHECKER_CRASH_CODE)
-  if (failed.length > 0) return { exit: 1, passed, failed, crashed, notRun }
-  if (notRun.length > 0) return { exit: 2, passed, failed, crashed, notRun }
-  return { exit: 0, passed, failed, crashed, notRun }
+  /** R-02：族内 skipped>0 也是「没有全覆盖」—— 与整族 --skip 同档，离开 0 档。 */
+  const intraSkip = results.filter((r) => (r.skipped ?? 0) > 0)
+  if (failed.length > 0) return { exit: 1, passed, failed, crashed, notRun, intraSkip }
+  if (notRun.length > 0 || intraSkip.length > 0) return { exit: 2, passed, failed, crashed, notRun, intraSkip }
+  return { exit: 0, passed, failed, crashed, notRun, intraSkip }
 }
 
 
@@ -1285,7 +1308,7 @@ export function liftForSkip(vExit, skippedCount) {
  *   本文件**早就在逐族计时**（`runFamilies()` 的 `ms`、汇总行打印 `X.Xs`），
  *   但那个数**只在终端上一闪而过**：跑完就没了，没人能回答
  *   「这一族是不是每次都跑 20 秒」「哪一族的耗时在涨」。
- *   ⇒ 50 族判据的**机器时间**从来没有被记录过 —— 而"值不值得跑"只能靠感觉。
+ *   ⇒ 全部判据族的**机器时间**从来没有被记录过 —— 而"值不值得跑"只能靠感觉。
  *
  * ── 口径（⚠ 写清才能复核）──────────────────────────────────────────────
  *   · 落点 **`<账本根>/runtime/check-timings.json`**（`runtime/` 已被 git 忽略、
@@ -1435,6 +1458,8 @@ export function findDuplicateAssertionFloors() {
 
 export function printSummary(results, skipped = []) {
   const v = verdict(results)
+  /** R-20：实跑 = 真出过 0/1/3 的族；exit 2 的族不能算进「实跑」。 */
+  const ran = results.filter((r) => r.code === 0 || r.code === 1 || r.code === CHECKER_CRASH_CODE).length
   console.log('')
   console.log('═'.repeat(72))
   console.log('汇总 · dsh-hob 判据全族')
@@ -1468,7 +1493,8 @@ export function printSummary(results, skipped = []) {
   console.log('')
   console.log(`  共 ${results.length} 族：通过 ${results.filter((r) => r.code === 0).length}`
     + ` · 失败 ${v.failed.filter((r) => r.code === 1).length}`
-    + ` · 崩溃 ${v.crashed.length} · 未执行 ${v.notRun.length}`)
+    + ` · 崩溃 ${v.crashed.length} · 未执行 ${v.notRun.length}`
+    + (v.intraSkip.length > 0 ? ` · 族内跳过 ${v.intraSkip.length}` : ''))
   /**
    * ── ⚠⚠ **族数下界**（2026-10-24 · B 席）─────────────────────────────────
    *   改前：这里只印一个总数、**没有下界** ⇒ 删掉一族（`20 → 19`）**照样全绿**。
@@ -1516,13 +1542,20 @@ export function printSummary(results, skipped = []) {
       + '（实测改前：把 `check:redeliver` 改名成 `gen:redeliver` ⇒ 族数 20→19，`check:gitignore` 仍 PASS）')
   } else {
     const covered = results.length + skipped.length
-    console.log(`  ✓ 族数下界：**${covered}** 族（实跑 ${results.length}${skipped.length > 0 ? ' + 有意跳过 ' + skipped.length : ''}） ≥ 下界 **${FAMILY_FLOOR}**`
+    const notRunCount = results.length - ran
+    console.log(`  ✓ 族数下界：**${covered}** 族（实跑 ${ran}${notRunCount > 0 ? ' + 未执行 ' + notRunCount : ''}${skipped.length > 0 ? ' + 有意跳过 ' + skipped.length : ''}） ≥ 下界 **${FAMILY_FLOOR}**`
       + '（⚠ 下界只准升不准降：有意收缩须同批改常量并写明理由）')
   }
   if (skipped.length > 0) {
     console.log(`  ⏭ **有意跳过 ${skipped.length} 族**：${skipped.join(' / ')}`
       + '\n      ⇒ ⛔ 跳过**不计入通过**：本轮退出码至少是 2（"跳过 ≠ 通过"的落点）；'
       + '\n      ⇒ 全量判定跑**不带** `--skip` 的 `npm run check:all`（pre-push 的 verify 即是）。')
+    console.log('')
+  }
+  if (v.intraSkip.length > 0) {
+    console.log(`  ⏭ **族内跳过 ${v.intraSkip.length} 族**：`
+      + v.intraSkip.map((r) => `${r.name}（${r.skipped} 处）`).join(' / ')
+      + '\n      ⇒ 族内跳过同样**不计入通过**：本轮退出码至少是 2（R-02：skip≠pass）。')
     console.log('')
   }
   /**
@@ -1786,6 +1819,8 @@ export function printSummary(results, skipped = []) {
    *   ⛔ 不借用 VERDICT_TEXT 三档文案 —— 与下面「下界被突破」分支同一先例（各带因果）。
    */
   const skipLifts = skipped.length > 0 && v.exit === 0
+  /** R-02：只有族内跳过、没有失败/未执行时，判定行也要说清，⛔ 不借用「基准缺失」。 */
+  const intraSkipOnly = v.intraSkip.length > 0 && v.failed.length === 0 && v.notRun.length === 0
   const srcMismatch = skipLifts ? null : checkVerdictSource(v.exit, verdictLine)
   if (srcMismatch !== null) {
     /**
@@ -1818,6 +1853,10 @@ export function printSummary(results, skipped = []) {
     console.log(`判定：**未执行（有意跳过 ${skipped.length} 族）** —— 没有失败，但本轮**没有全覆盖**；⚠ exit 2 **不代表通过**。`)
     console.log('       ⇒ 跳过的族：' + skipped.join(' / '))
     console.log('       ⇒ 全量判定跑**不带** `--skip` 的 `npm run check:all`（pre-push 的 verify 即是）。')
+  } else if (intraSkipOnly) {
+    console.log(`判定：**未执行（族内跳过 ${v.intraSkip.length} 族）** —— 没有失败，但本轮**没有全覆盖**；⚠ exit 2 **不代表通过**。`)
+    console.log('       ⇒ 族内跳过：' + v.intraSkip.map((r) => `${r.name}（${r.skipped} 处）`).join(' / '))
+    console.log('       ⇒ 修法：补上那一处基准，或把该族明确改成「未执行」（exit 2），⛔ 不把局部跳过洗成通过。')
   } else {
     console.log(verdictLine)
   }
@@ -1890,7 +1929,7 @@ export function printSummary(results, skipped = []) {
    * ⚠ **出口唯一走 `liftForSkip`**（2026-11-20）：skip>0 且全绿 ⇒ 0 → 2。
    *   ⛔ 失败（1）不被掩盖、已是 2 不再变 —— 见 `liftForSkip` 的对拍。
    */
-  return liftForSkip(v.exit, skipped.length)
+  return liftForSkip(v.exit, skipped.length + v.intraSkip.length)
 }
 
 if (process.argv[1] !== undefined && (process.argv[1].endsWith('check-all.mjs') || process.argv[1].endsWith('npm'))) {
@@ -1923,12 +1962,22 @@ if (process.argv[1] !== undefined && (process.argv[1].endsWith('check-all.mjs') 
     if (liftForSkip(0, 2) !== 2) neg.push('skip>0 且全绿时没有把 0 抬到 2 ⇒ 跳过被洗成通过')
     if (liftForSkip(1, 2) !== 1) neg.push('有失败时被 skip 改了级别 ⇒ 失败优先被破坏')
     if (liftForSkip(0, 0) !== 0) neg.push('没有 skip 时退出码被改 ⇒ 全量路径被污染')
+    const vIntra = verdict([
+      { name: 'check:a', code: 0, skipped: 1 },
+      { name: 'check:b', code: 0, skipped: 0 },
+    ])
+    if (vIntra.exit !== 2 || vIntra.intraSkip.length !== 1) neg.push('族内 skipped>0 没有把退出码抬到 2 ⇒ skip≠pass 被破坏')
+    const vIntraFail = verdict([
+      { name: 'check:a', code: 1, skipped: 0 },
+      { name: 'check:b', code: 0, skipped: 1 },
+    ])
+    if (vIntraFail.exit !== 1) neg.push('族内 skip 把失败降级了 ⇒ 失败优先被破坏')
     if (neg.length > 0) {
       console.error('✗ N-SKIP **负向对拍失败**：' + neg[0] + ' ⇒ 解析器/抬码器是坏的（⛔ 不按通过处理）')
       process.exit(3)
     }
     console.log('  ✓ N-SKIP ✓ **负向对拍**（内存里造，⛔ 不落盘）：正常解析+排序 · 去重 · 未知族名必报错 ·'
-      + '无 --skip 不报错 · 0→2 抬码 · 失败优先不被掩盖 · 无 skip 不改码')
+      + '无 --skip 不报错 · 0→2 抬码 · 失败优先不被掩盖 · 无 skip 不改码 · 族内 skip 也抬 2 且不压失败')
     console.log('')
   }
 

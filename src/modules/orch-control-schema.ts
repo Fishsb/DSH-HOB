@@ -14,7 +14,8 @@ export const ORCH_CONTROL_PARAMETERS = {
     enum: ['stop', 'resume', 'redeliver', 'retry-abandoned', 'focus', 'verify', 'accept', 'send-back', 'close-delivery', 'watch-wait', 'plan-complete', 'archive-stale-plan', 'pending'],
     description: 'stop=停；resume=恢复；redeliver=**显式补投**一条投错人的回执（需 executionId + taskId）；'
       + 'accept=**验收**（需 taskId + basis + productConfirmation + verificationRefs + exampleResults）；'
-      + 'verify=**独立技术验证**（需 taskId + verdict + basis + verifier + criteriaRefs）；'
+      + 'verify=**独立技术验证**（需 taskId + verdict + basis + verifier + criteriaRefs；'
+      + 'verdict=waived 还须 waiverSource + waivedBy + waiverReason 三件套）；'
       + 'close-delivery=**交付收口**（需 reqId + closureMode + basis；strict 还须回滚与监控证据）；'
       + 'send-back=**退回重做**（需 taskId + basis + returnTo）；'
       + 'plan-complete=**汇合责任人收口计划**（需 planId；计划须先到 joining）；'
@@ -96,6 +97,21 @@ export const ORCH_CONTROL_PARAMETERS = {
   verifier: {
     type: 'string',
     description: 'verify 专用：独立技术验证者会话 id。',
+  },
+  waiverSource: {
+    type: 'string',
+    description: 'verify 专用：**仅 verdict=waived 时必需三件套之一** —— 豁免来源（谁批准的 / 依据什么）。'
+      + '缺 ⇒ 工具入口拒绝并点名。',
+  },
+  waivedBy: {
+    type: 'string',
+    description: 'verify 专用：**仅 verdict=waived 时必需三件套之一** —— 豁免批准人（如 user）。'
+      + '缺 ⇒ 工具入口拒绝并点名。',
+  },
+  waiverReason: {
+    type: 'string',
+    description: 'verify 专用：**仅 verdict=waived 时必需三件套之一** —— 为什么这次可以不验证（人读理由）。'
+      + '缺 ⇒ 工具入口拒绝并点名。',
   },
   verificationSession: {
     type: 'string',

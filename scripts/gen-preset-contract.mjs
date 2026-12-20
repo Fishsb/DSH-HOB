@@ -44,7 +44,7 @@ export const PRESET_YML = join(PRESET_DIR, 'preset-dsh-hob.patch.yml')
  *   · `persona.md` 字符数 ≤ `MODEL_FACE_CHAR_BUDGET`。
  * ⛔ 不许用 `Date.now()` / mtime 自动生成 —— 那会让同输入不再确定。
  */
-export const MODEL_FACE_VERSION = 9
+export const MODEL_FACE_VERSION = 10
 
 /**
  * 模型面字符预算（按 Unicode code point 计，不是字节）。

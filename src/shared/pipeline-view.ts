@@ -16,13 +16,15 @@ import {
   isPipelineV3,
   revisionOf,
   currentPlanOfStrict,
+  CLOSED_PLAN_STATUSES,
 } from './pipeline.ts'
 import {
   residualRiskProblems, riskAssessmentOf, riskAssessmentProblems, riskFactsOf, riskObjectProblems,
   taskRiskOf, taskRiskProblems, type RiskAssessment,
 } from './risk-policy.ts'
 import {
-  acceptanceProblems, closureProblems, planProblems, runProblems, STAGE_NAMES, taskFullProblems, taskGraphRiskProblems, taskProblems,
+  acceptanceProblems, closureProblems, evidenceRefProblems, planProblems, runProblems, STAGE_NAMES, taskFullProblems,
+  taskGraphRiskProblems, taskProblems,
   verificationProblems,
 } from './stage-controls.ts'
 import { digestPair, riskBindingDigestOf } from './pipeline.ts'
@@ -166,20 +168,44 @@ function currentClosureOf(req: Unit, units: readonly Unit[]): Unit | undefined {
     .at(-1)
 }
 
+/**
+ * 技术验证的**结论是否成立**（G4 / 阶段 5 的单一判据）。
+ *
+ * ── R-09（2026-12-19）：`waived` 必须被承认 ────────────────────────────────
+ *   改前只认 `pass` / `send-back` ⇒ 带齐 `waiver_source` / `waived_by` 的合法豁免
+ *   **永远过不了 G4**（activeStage 卡 5、blockedBy 为空，用户看不出原因）。
+ *   ⇒ 现在：waived 且三件套（source / by / reason）齐全 ⇒ 结论成立；
+ *     缺任一字段 ⇒ 不成立（具体缺哪条由 `verificationProblems` 的 C-26 在 blockedBy 点名）。
+ *
+ * ── R-11（2026-12-19）：证据引用必须**全部**能解析 ──────────────────────────
+ *   改前 `evidence.length === 0` 才拒绝 ⇒ `['EVD-1','EVD-FAKE']` 里有一条真证据就放行。
+ *   ⇒ 现在走 `stage-controls.ts` 的 {@link evidenceRefProblems}（与 verificationProblems 同源），
+ *     任何一条假引用 ⇒ 不成立。
+ */
+function waivedFieldsOf(verification: Unit): string[] {
+  return ['waiver_source', 'waived_by', 'waiver_reason'].filter((f) => text(verification[f]) === '')
+}
+
 function verificationReady(verification: Unit, units: readonly Unit[]): boolean {
   const status = text(verification.status)
   if (status === 'send-back') return true
-  if (status !== 'pass') return false
   const task = units.find((u) => text(u.id) === text(verification.parent) && text(u.kind) === 'task')
   const taskRevision = task === undefined ? undefined : revisionOf(task)
   const bound = text(verification.task_revision)
-  if (taskRevision !== undefined && bound !== String(taskRevision)) return false
-  const refs = new Set([
+  /** ⚠ 「写了但不等于当前」才拦；缺 task_revision（历史存量）交给写入门禁，视图侧不猜。 */
+  if (taskRevision !== undefined && bound !== '' && bound !== String(taskRevision)) return false
+  /** R-09：合法豁免不要求证据；字段齐全即"结论成立"。 */
+  if (status === 'waived') return waivedFieldsOf(verification).length === 0
+  if (status !== 'pass') return false
+  const refs = [
     ...listOf(verification.evidence_refs),
     ...listOf(verification.verification_refs),
     ...listOf(verification.basis),
-  ])
-  const evidence = units.filter((u) => text(u.kind) === 'evidence' && refs.has(text(u.id)))
+  ]
+  if (refs.length === 0) return false
+  /** R-11：先证明**每一条**引用都指向真实 evidence（假引用一条都不许混过去）。 */
+  if (evidenceRefProblems(verification as any, units as any).length > 0) return false
+  const evidence = units.filter((u) => text(u.kind) === 'evidence' && refs.includes(text(u.id)))
   if (evidence.length === 0) return false
   return evidence.every((e) => {
     const kind = text(e.evidence_kind).toLowerCase()
@@ -266,7 +292,8 @@ function allTasksVerified(tasks: readonly Unit[], verifications: readonly Unit[]
     const latest = latestVerificationOf(verifications, id)
     if (latest === undefined) return false
     /** The latest verdict wins; one stale PASS cannot mask a newer send-back. */
-    if (latest.status !== 'pass' || !verificationReady(latest.unit, units)) return false
+    /** R-09：`waived`（字段齐全）也是一条成立的结论，⛔ 不再只认 pass。 */
+    if (!['pass', 'waived'].includes(latest.status) || !verificationReady(latest.unit, units)) return false
     /** ⚠ R-01 段 3：**强判据**也必须干净（独立性 / criteria_refs / example_results…）。 */
     return verificationProblems(latest.unit as any, units as any).length === 0
   })
@@ -292,6 +319,43 @@ export function staleAcceptanceOf(taskRevision: unknown, accs: readonly Record<s
   return accs.some((a) => { const ar = text(a.task_revision); return ar !== '' && ar !== taskRev })
 }
 
+/**
+ * **R-08（2026-12-19）：旧修订 ACC 不许永久毒化 G5**。
+ *
+ * ── 病（实测）────────────────────────────────────────────────────────────
+ *   任务已到第 2 版，账本里有 ACC-1（绑 rev1）+ ACC-2（绑 rev2，pass）：
+ *   `staleAcceptanceOf` 只要看到**任意一条**旧修订 ACC 就返回 true ⇒ `allTasksAccepted=false`
+ *   ⇒ activeStage 永远停在 6（G5）、`blockedBy=[]` —— **永久毒化且给不出原因**。
+ *   再验收也没用：新写的 ACC-3 再正确，ACC-1 还躺在账本里。
+ *
+ * ── 判据 ────────────────────────────────────────────────────────────────
+ *   · 只有 `task_revision === 当前任务 revision` 的 ACC 参与验收判定；
+ *   · 缺 `task_revision` 的历史存量**不判 stale**（写入门禁的活，视图侧只拦「写了但不等于当前」）；
+ *   · 旧修订 ACC 由调用方在 blockedBy 点名（见 `pipelineViewOf`），⛔ 不再让它压死新 ACC。
+ */
+function accBoundToCurrentRevision(task: Unit, acc: Unit): boolean {
+  const taskRev = revisionOf(task)
+  if (taskRev === undefined) return true
+  const bound = text(acc.task_revision)
+  return bound === '' || bound === String(taskRev)
+}
+
+/** 参与验收判定的 ACC（当前任务修订；缺绑定的历史存量按兼容口径保留）。 */
+function currentRevisionAcceptancesOf(task: Unit, accs: readonly Unit[]): Unit[] {
+  return accs.filter((a) => accBoundToCurrentRevision(task, a))
+}
+
+/** 旧修订 ACC（仅用于 blockedBy 点名，⛔ 不参与判定）。 */
+function staleRevisionAcceptancesOf(task: Unit, accs: readonly Unit[]): Unit[] {
+  const taskRev = revisionOf(task)
+  if (taskRev === undefined) return []
+  const want = String(taskRev)
+  return accs.filter((a) => {
+    const bound = text(a.task_revision)
+    return bound !== '' && bound !== want
+  })
+}
+
 function allTasksAccepted(
   tasks: readonly Unit[],
   groups: ReadonlyArray<{ parent: string; units?: readonly Unit[]; verdict: { verdict: string } }>,
@@ -300,15 +364,15 @@ function allTasksAccepted(
   if (tasks.length === 0 || groups.length === 0) return false
   return tasks.every((task) => {
     const hit = groups.find((g) => g.parent === text(task.id))
-    if (hit === undefined || hit.verdict.verdict !== 'accepted') return false
+    if (hit === undefined) return false
     /**
-     * ⚠ 2026-11-25（P0 收紧）：**旧修订的 ACC 不算通过**。
-     *   改前只判 accepted，不比对 `task_revision` ⇒ 任务改到 rev2、ACC 还绑 rev1 也能收口。
-     *   ⚠ 缺 `task_revision`（历史存量）不在这里拦：那是写入门禁的活，视图侧只拦「写了但不等于当前」。
+     * ⚠ R-08：先按任务当前修订筛 ACC —— 旧修订 ACC **不参与判决**，
+     *   也⛔ 不再因为"账本里还留着一条"就把新 ACC 的 pass 永久压死。
      */
-    if (staleAcceptanceOf(task.revision, (hit.units ?? []) as unknown as Array<Record<string, unknown>>)) return false
+    const accs = currentRevisionAcceptancesOf(task, (hit.units ?? []) as unknown as Unit[])
+    if (accs.length === 0) return false
+    if (effectiveAcceptanceOf(accs as unknown as AcceptanceVerdictLike[]).verdict !== 'accepted') return false
     /** ⚠ R-01 段 3：**强判据**也必须干净（独立性 / example_results…）。 */
-    const accs = hit.units ?? []
     return accs.every((a) => acceptanceProblems(a as any, units as any).length === 0)
   })
 }
@@ -376,8 +440,16 @@ export function pipelineViewOf(
       xs.push(a)
       map.set(k, xs)
     }
-    /** ⚠ R-01 段 3：同时保留原始单元 —— 验收侧的强判据（独立性 / example_results）要看它们。 */
-    return [...map.entries()].map(([parent, xs]) => ({ parent, units: xs, verdict: effectiveAcceptanceOf(xs as AcceptanceVerdictLike[]) }))
+    /**
+     * ⚠ R-01 段 3：同时保留原始单元 —— 验收侧的强判据（独立性 / example_results）要看它们。
+     * ⚠ R-08：**有效判决只按当前任务修订的 ACC 算** —— 否则旧修订 ACC 会让同一屏的
+     *   `summary`（0/1 已接受）与 `allTasksAccepted` 的结论分叉。
+     */
+    return [...map.entries()].map(([parent, xs]) => {
+      const task = tasks.find((t) => text(t.id) === parent)
+      const usable = task === undefined ? xs : currentRevisionAcceptancesOf(task, xs)
+      return { parent, units: xs, verdict: effectiveAcceptanceOf(usable as AcceptanceVerdictLike[]) }
+    })
   })()
   set(5, {
     itemIds: verifications.map((v) => text(v.id)),
@@ -444,6 +516,20 @@ export function pipelineViewOf(
   }
   for (const a of accs) {
     for (const p of acceptanceProblems(a as any, units as any).slice(0, 3)) blockedBy.push(`${p.unit} · ${p.rule} · ${p.why}`)
+  }
+  /**
+   * ⚠ **R-08**：旧修订 ACC 在 blockedBy **点名**（改前它只让 accepted 永远为 false，一个字都不说）。
+   *   ⛔ 只在「该任务没有任何可参与判定的当前修订 ACC」时点名 —— 一旦有当前 ACC（哪怕它
+   *   是 send-back），验收结论就由当前 ACC 决定，旧 ACC 不再制造噪声。
+   */
+  for (const task of tasks) {
+    const own = accs.filter((a) => text(a.parent) === text(task.id))
+    if (own.length === 0) continue
+    if (currentRevisionAcceptancesOf(task, own).length > 0) continue
+    const taskRev = revisionOf(task)
+    for (const a of staleRevisionAcceptancesOf(task, own)) {
+      blockedBy.push(`${text(a.id)} · 旧修订验收（绑定任务第 ${text(a.task_revision)} 版，当前第 ${taskRev} 版）⇒ 不算验收通过`)
+    }
   }
   for (const v of verifications) {
     for (const p of verificationProblems(v as any, units as any).slice(0, 3)) blockedBy.push(`${p.unit} · ${p.rule} · ${p.why}`)
@@ -801,9 +887,26 @@ export function pipelineDispatchProblems(
       out.push({ rule: 'G1', unit: rid, why: `需求当前修订未获用户批准（${approval.reason}）` })
     }
   }
-  for (const p of taskProblems(task as any)) {
-    out.push({ rule: p.rule, unit: p.unit, why: p.why })
+  /**
+   * ── **R-07（2026-12-19）：派活必须看「同方案全部任务」，⛔ 不能只看本任务** ─────
+   *
+   * ── 病（实测）────────────────────────────────────────────────────────────
+   *   同方案里 TSK-2 缺 task_brief / 反例 / 停手条件 ⇒ 视图第 3 步停在 G3（blockedBy 点名 TSK-2），
+   *   但派发 TSK-1 时只跑 `taskProblems(task)` ⇒ `pipelineDispatchProblems = []` ⇒ **派活放行**。
+   *   同一时刻「面板说卡住、派活说可以」⇒ 用户先怀疑面板，真正的缺口被掩盖。
+   *
+   * ── 修法：与视图 graphReady **同源** ─────────────────────────────────────
+   *   同方案全部任务跑 `taskFullProblems`（C-5 + RP-4），再跑 `taskGraphRiskProblems`
+   *   （RP-5：同路径无串行依赖）。⚠ 禁止只改一边 —— 视图与派发必须对同一份任务集给出同一结论。
+   */
+  const planTasks = units
+    .filter((u) => text(u.kind) === 'task' && text(u.parent) === planId)
+    .sort(byCreated)
+  const taskSet = planTasks.some((t) => text(t.id) === taskId) ? planTasks : [...planTasks, task]
+  for (const t of taskSet) {
+    for (const p of taskFullProblems(t as any)) out.push({ rule: p.rule, unit: p.unit, why: p.why })
   }
+  for (const p of taskGraphRiskProblems(taskSet as any)) out.push({ rule: p.rule, unit: p.unit, why: p.why })
   for (const p of riskAssessmentProblems(plan)) {
     out.push({ rule: p.rule, unit: p.unit, why: p.why })
   }
@@ -823,7 +926,6 @@ export function pipelineDispatchProblems(
   if (bound !== '' && bound !== riskBindingDigestOf(plan, units)) {
     out.push({ rule: 'RP-3', unit: planId, why: '方案事实或验收对象已变化，风险评定 stale，不能派发' })
   }
-  out.push(...taskRiskProblems(task))
   /**
    * ── **G3：任务图必须无环、无悬空、验收条件全覆盖**（R-05，2026-11-10）────────
    *
@@ -844,12 +946,13 @@ export function pipelineDispatchProblems(
    *   · **覆盖缺口**：这是**需求级**事实（验收条件没有任务承接）⇒ 整个需求的任务都不该派；
    *     但 `coverageGaps` 不点名具体任务 ⇒ 拦**本需求下所有任务**（这正是 G3 的原意）。
    */
-  const reqIdOfTask = (() => {
-    /** 本任务的祖先需求：task.parent → change → 承接需求（`req_ids` / `addresses` / `requirement_coverage`）。 */
-    const ids = changeRequirementIds(plan)
-    return ids.length > 0 ? units.find((u) => text(u.id) === ids[0]) : undefined
-  })()
-  if (reqIdOfTask !== undefined) {
+  /**
+   * ⚠ **R-07（2026-12-19）：必须遍历 `changeRequirementIds` 的**全部**需求**。
+   *   改前只取 `ids[0]` ⇒ 多需求方案只对第一条需求算 G3：R-2 的验收条件没有任务覆盖，
+   *   视图说 G3 卡住、派活却放行（实测 `dispatchProblems=[]`）。
+   *   ⇒ 逐个需求算图；成环/悬空仍只拦点名本任务的那条，覆盖缺口按**各需求**分别拦。
+   */
+  {
     /**
      * ⚠ **图必须在「含本任务」的单元集上算**。
      *
@@ -861,17 +964,28 @@ export function pipelineDispatchProblems(
      * ⇒ 这里显式补齐（幂等：已在则不重复加）。
      */
     const graphUnits = units.some((u) => text(u.id) === taskId) ? units : [...units, task]
-    const graph = taskGraphOf(reqIdOfTask, graphUnits)
-    for (const cycle of graph.cycles) {
-      if (cycle.includes(taskId)) out.push({ rule: 'G3', unit: taskId, why: `任务依赖成环：${cycle.join(' → ')}` })
+    const seenG3 = new Set<string>()
+    const pushG3 = (why: string): void => {
+      if (seenG3.has(why)) return
+      seenG3.add(why)
+      out.push({ rule: 'G3', unit: taskId, why })
     }
-    for (const d of graph.dangling) {
-      /** `dangling` 的形态是 `'TSK-1 → TSK-NOT-EXIST'` ⇒ 只认源端是本任务的那条。 */
-      const [from] = d.split('→').map((x) => x.trim())
-      if (from === taskId) out.push({ rule: 'G3', unit: taskId, why: `任务依赖悬空：${d}` })
-    }
-    for (const g of graph.coverageGaps) {
-      out.push({ rule: 'G3', unit: taskId, why: `验收条件 ${g} 没有任务覆盖（本需求 ${text(reqIdOfTask.id)}）` })
+    for (const rid of reqIds) {
+      const req = units.find((u) => text(u.id) === rid && text(u.kind) === 'req')
+      /** 需求不存在 / 不是 req 已在上面按 G1 点名；G3 不重复开火。 */
+      if (req === undefined) continue
+      const graph = taskGraphOf(req, graphUnits)
+      for (const cycle of graph.cycles) {
+        if (cycle.includes(taskId)) pushG3(`任务依赖成环：${cycle.join(' → ')}`)
+      }
+      for (const d of graph.dangling) {
+        /** `dangling` 的形态是 `'TSK-1 → TSK-NOT-EXIST'` ⇒ 只认源端是本任务的那条。 */
+        const [from] = d.split('→').map((x) => x.trim())
+        if (from === taskId) pushG3(`任务依赖悬空：${d}`)
+      }
+      for (const g of graph.coverageGaps) {
+        pushG3(`验收条件 ${g} 没有任务覆盖（本需求 ${rid}）`)
+      }
     }
   }
   return out
@@ -937,31 +1051,43 @@ export function taskGraphOf(req: Record<string, unknown>, units: readonly Record
   const reqId = text(req.id)
   /**
    * ══════════════════════════════════════════════════════════════════════════
-   * **O-34：任务图只认「当前方案」，⛔ 不把 `superseded` 的任务算进来**（2026-11-10）
+   * **R-07 / O-34：任务图只认 `currentPlanOfStrict` 的**已定**方案**（2026-12-19）
    * ══════════════════════════════════════════════════════════════════════════
    *
    * ── 病（实测）──────────────────────────────────────────────────────────────
-   *   改前 `plans` **不筛 status** ⇒ `superseded` 的方案也在内 ⇒ 它的任务被算进「本需求的图」。
-   *   后果：**旧方案有 built 任务、新方案零任务时**，`graphReady` 会被旧任务满足
-   *   （第 3 步 `completed`、链推进到 G4），而同一屏 `summary` 来自当前方案（「还没有任务图」）。
-   *   ⇒ 这是 R-02（口径分叉）在服务端内部的**自我复制**，也是 R-13 的**反面**：
-   *     R-13 是「取最后一个方案」，O-34 是「取全部方案」——**两头都错，中间才对**。
+   *   O-34 只排除了 `superseded`，仍把 `draft` / `proposed` 方案的任务算进来：
+   *   同一需求有 settled 旧方案（零任务）+ proposed 新方案（有 built 任务）时，
+   *   新方案的 built 任务会满足 `graphReady` ⇒ 第 3 步 `completed`、链推进到 G4，
+   *   而当前方案（settled，面板 summary 用的那个）根本没有任务图。
+   *   同一份账本，`pipelineViewOf` 的 `tasks`（来自 currentPlanOfStrict）与
+   *   `taskGraphOf` 的 `tasks` **是两个集合** —— 又一处「两边分裂」。
    *
-   * ── 修法：与 `currentTasksOf` 同源 ────────────────────────────────────────
-   *   排除 `superseded`。⚠ **只排这一个状态**：`draft` / `proposed` 仍是「在写的当前方案」，
-   *   它们没有任务不是缺陷（那是「还没拆任务」）。
-   *   ⚠ 「全部方案都被取代」时 `plans` 为空 ⇒ 图为空 ⇒ `graphReady` 为假。
-   *     这是**有意**的：没有当前方案就不该有可派的任务图（D-O34-1 采 A「与 currentTasksOf 同源」）。
+   * ── 修法：与 `currentTasksOf` 同源（R-13 的选法 + 只认已定）────────────────
+   *   · 方案由 `currentPlanOfStrict` 选（业务状态 + revision，⛔ 不按物理顺序）；
+   *   · 该方案必须 `status ∈ {agreed, settled}`；draft/proposed ⇒ **图为空**（G3 卡住）；
+   *   · 任务只取该方案的直属任务（`parent === plan.id`），⛔ 不用 `req_ids` 旁挂。
+   *   ⚠ 「没有当前已定方案」⇒ 图为空 ⇒ `graphReady` 为假 —— 有意如此。
    */
-  const plans = units.filter((u) => text(u.kind) === 'change'
-    && changeRequirementIds(u).includes(reqId)
-    && text(u.status) !== 'superseded')
-  const planIds = new Set(plans.map((p) => text(p.id)))
-  const tasks = units
-    .filter((u) => text(u.kind) === 'task' && (planIds.has(text(u.parent)) || listOf(u.req_ids).includes(reqId)))
-    .sort(byCreated)
+  const plan = currentPlanOfStrict(reqId, units)
+  const settledPlan = plan !== undefined
+    && (CLOSED_PLAN_STATUSES as readonly string[]).includes(text(plan.status))
+    ? plan
+    : undefined
+  const tasks = settledPlan === undefined
+    ? []
+    : units
+      .filter((u) => text(u.kind) === 'task' && text(u.parent) === text(settledPlan.id))
+      .sort(byCreated)
   const byId = new Map(tasks.map((t) => [text(t.id), t]))
-  const dangling = tasks.flatMap((t) => listOf(t.depends_on).filter((d) => !byId.has(d) && !units.some((u) => text(u.id) === d) && d !== text(t.parent)).map((d) => `${text(t.id)} → ${d}`))
+  /**
+   * **`depends_on` 只认真实 task**（R-07）：
+   *   改前把「账本里存在但 kind 不是 task」的 id 也当合法依赖（`!units.some(...)` 一层），
+   *   于是 `depends_on: ['R-1']`（指向需求）既不算 dangling、也不进节点 blockedBy 的拦截，
+   *   派活照样放行。⇒ 现在只要不在**任务集**里就是悬空引用。
+   */
+  const dangling = tasks.flatMap((t) => listOf(t.depends_on)
+    .filter((d) => !byId.has(d))
+    .map((d) => `${text(t.id)} → ${d}`))
   const cycles: string[][] = []
   const color = new Map<string, 0 | 1 | 2>()
   const stack: string[] = []
@@ -1014,8 +1140,12 @@ export function taskGraphOf(req: Record<string, unknown>, units: readonly Record
     if (taskRisk.requirements.serialRequired && text(t.requires_serial_execution) !== 'true') blockedBy.push('RP-4 · 缺 requires_serial_execution=true')
     for (const dep of listOf(t.depends_on)) {
       const d = byId.get(dep)
-      if (d === undefined) blockedBy.push(`${dep} 不存在`)
-      else if (text(d.status) !== 'built') blockedBy.push(`${dep} 还不是 built`)
+      if (d === undefined) {
+        const other = units.find((u) => text(u.id) === dep)
+        blockedBy.push(other === undefined
+          ? `${dep} 不存在`
+          : `${dep} 不是任务（kind=${text(other.kind) || '(空)'}）⇒ depends_on 只认真实 task`)
+      } else if (text(d.status) !== 'built') blockedBy.push(`${dep} 还不是 built`)
     }
     return {
       id: text(t.id),

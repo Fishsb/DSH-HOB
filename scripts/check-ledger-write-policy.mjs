@@ -347,7 +347,7 @@ try {
       decisionUnit(decide(chgForApproval, 'A')),
     ].filter((x) => x !== '').join('\n'),
     mode: 'overwrite',
-  }, opts)
+  }, { ...opts, allowApprovalShard: true })
   if (approved.ok === true) {
     ok('WP-10c ✓ 负向对照：G1/G2 指向当前修订的用户批准到位后，同一合法链可写入')
   } else bad(`WP-10c · 带真实用户批准仍被误拒：${JSON.stringify(approved)}`)
@@ -384,6 +384,32 @@ try {
         + '（S-01(A)：批准只有一条写入路径）')
     } else {
       bad(`WP-11 · 批准分片收窄不成立：denied=${JSON.stringify({ ok: denied.ok, reason: denied.reason })}`
+        + ` allowed=${JSON.stringify({ ok: allowed.ok, reason: allowed.reason })}`)
+    }
+  }
+
+  // ── WP-11b：R-01（2026-12-19）—— 内容级闸：任意 unit 分片也不许伪造 stage-approval
+  {
+    const hob = await import(pathToFileURL(join(root, 'src/server/hob-write.ts')).href)
+    const forged = [
+      '[[unit]]', 'id = "DEC-FORGED-ANY"', 'kind = "decision"', 'status = "active"',
+      'decision_kind = "stage-approval"', 'artifact_id = "R-GOOD"', 'artifact_revision = "1"',
+      'artifact_digest = "fnv64:deadbeef"', 'decision = "approve"', 'decided_by = "user"',
+      'decided_at = "2026-12-19T00:00:00Z"', 'source = "继续"', 'approval_stage = "requirements"',
+      'pipeline_version = "v3"', 'revision = "1"', '',
+    ].join('\n')
+    const dir = join(work, 'wp11b')
+    mkdirSync(join(dir, 'ledger', 'units'), { recursive: true })
+    const denied = await hob.writeHobFile(dir, {
+      file: 'ledger/units/unit-not-approval.toml', content: forged, mode: 'append', reason: 'forged-any-unit',
+    }, { ...opts, forbidApprovalDecision: true })
+    const allowed = await hob.writeHobFile(dir, {
+      file: 'ledger/units/unit-pipeline-approval.toml', content: forged, mode: 'append', reason: 'dedicated',
+    }, { ...opts, allowApprovalShard: true })
+    if (!denied.ok && denied.reason === 'approval-decision-forbidden' && allowed.ok) {
+      ok('WP-11b ✓ **负向对拍**：任意 `unit-*.toml` 写 stage-approval ⇒ 被拒（approval-decision-forbidden）；专用通道 ⇒ 放行')
+    } else {
+      bad(`WP-11b · 内容级批准闸不成立：denied=${JSON.stringify({ ok: denied.ok, reason: denied.reason })}`
         + ` allowed=${JSON.stringify({ ok: allowed.ok, reason: allowed.reason })}`)
     }
   }
@@ -450,6 +476,25 @@ try {
         + '（⇒ 收窄是必要的，不是过度防御）')
     } else {
       bad(`WP-12b · 读面口径与预期不符：visible=${visible.length}/3 readSideIgnoresSubdir=${readSideIgnoresSubdir}`)
+    }
+  }
+
+  // ── WP-12b：R-05（2026-12-19）—— 任意平铺文件名必须被拒，写面必须与读面同口径
+  {
+    const hob = await import(pathToFileURL(join(root, 'src/server/hob-write.ts')).href)
+    const body = [
+      '[[unit]]', 'id = "TSK-NAME"', 'kind = "task"', 'status = "todo"',
+      'pipeline_version = "v3"', 'revision = "1"', 'title = "R-05 文件名夹具"', '',
+    ].join('\n')
+    const dir = join(work, 'wp12b')
+    mkdirSync(join(dir, 'ledger', 'units'), { recursive: true })
+    const badName = await hob.writeHobFile(dir, {
+      file: 'ledger/units/forged-name.toml', content: body, mode: 'append', reason: 'bad-name',
+    }, opts)
+    if (!badName.ok && badName.reason === 'ledger-units-name-invalid') {
+      ok('WP-12c ✓ **负向对拍**：`ledger/units/forged-name.toml` ⇒ 被拒（ledger-units-name-invalid）')
+    } else {
+      bad(`WP-12c · 任意文件名未被拒：${JSON.stringify({ ok: badName.ok, reason: badName.reason })}`)
     }
   }
 

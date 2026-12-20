@@ -1394,12 +1394,120 @@ function balancedBlock(src, startIndex) {
 // ══════════════════════════════════════════════════════════════════════════
 // 输出
 // ══════════════════════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════════════════════
+// L. 路由单源（FIX-E2）：8 条常量集中在 src/shared/routes.ts，client/server 双向等值
+// ══════════════════════════════════════════════════════════════════════════
+/**
+ * 8 条路由的「共享常量名 ↔ 服务端模块 ↔ 服务端常量名」映射。
+ * ⚠ 这张表是**判据的对照表**，不是第二份路由值：值只在 `src/shared/routes.ts` 写一次。
+ */
+const ROUTE_SERVER_MODULES = [
+  ['SESSION_CREATE_PATH', 'src/modules/session-create-channel.ts', 'CREATE_CHANNEL_PATH'],
+  ['SESSION_POLICY_PATH', 'src/modules/session-policy-route.ts', 'POLICY_ROUTE_PATH'],
+  ['STAGES_PATH', 'src/modules/stages-route.ts', 'STAGES_ROUTE_PATH'],
+  ['TASKS_PROGRESS_PATH', 'src/modules/tasks-progress-route.ts', 'TASKS_PROGRESS_ROUTE_PATH'],
+  ['REQUIREMENT_CHAINS_PATH', 'src/modules/requirement-chains-route.ts', 'REQUIREMENT_CHAINS_ROUTE_PATH'],
+  ['LEDGERS_PATH', 'src/modules/ledgers-route.ts', 'LEDGERS_ROUTE_PATH'],
+  ['LEDGER_RESOURCE_PATH', 'src/modules/ledger-resource-route.ts', 'LEDGER_RESOURCE_ROUTE_PATH'],
+  ['WORK_PLANS_PATH', 'src/modules/work-plans-route.ts', 'WORK_PLANS_ROUTE_PATH'],
+]
+
+/** 只剥注释（⚠ 保留字符串：路由值就在字符串里）。 */
+function stripCommentsOnly(src) {
+  return String(src)
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n').map((l) => l.replace(/\/\/.*$/, '')).join('\n')
+}
+
+/** 抽 `export const NAME = '/api/dsh-hob/...'` 声明。 */
+export function routeDeclsOf(src) {
+  const out = new Map()
+  for (const m of String(src).matchAll(/export const ([A-Z][A-Z0-9_]*) = '([^']+)'/g)) out.set(m[1], m[2])
+  return out
+}
+
+/**
+ * **L 的判定核心**（纯函数；负向对拍直接喂坏夹具，⛔ 不另写一套口径）。
+ *
+ * ① `src/shared/routes.ts` 必须恰好 8 条、值唯一且都是 `/api/dsh-hob/`；
+ * ② `src/client/routes.ts` 零 `/api/dsh-hob/` 字面量，且 8 个名字全部 re-export；
+ * ③ 8 个服务端模块都从 shared 引入、声明 `SERVER = SHARED`、且自身零字面量；
+ * ④ 双向集合：shared 名集 == 服务端映射名集（多/少都红）。
+ *
+ * @param {{sharedSrc:string, clientSrc:string, servers:{file:string, src:string, sharedName:string, serverName:string}[]}} input
+ * @returns {string[]}
+ */
+export function routeSingleSourceProblems(input) {
+  const problems = []
+  const shared = routeDeclsOf(input.sharedSrc)
+  const expected = new Set(ROUTE_SERVER_MODULES.map(([name]) => name))
+  if (shared.size !== expected.size) {
+    problems.push(`src/shared/routes.ts 抽到 ${shared.size} 条路由常量（应恰好 ${expected.size} 条）`)
+  }
+  for (const name of expected) {
+    if (!shared.has(name)) problems.push(`src/shared/routes.ts 缺常量 ${name}`)
+  }
+  const values = [...shared.values()]
+  if (new Set(values).size !== values.length) problems.push('src/shared/routes.ts 出现重复路径值')
+  for (const [name, value] of shared) {
+    if (!value.startsWith('/api/dsh-hob/')) problems.push(`src/shared/routes.ts 的 ${name} 不是 /api/dsh-hob/ 路径：${JSON.stringify(value)}`)
+  }
+  /** ② client 只能 re-export，⛔ 不许再写字面量。 */
+  const clientCode = stripCommentsOnly(input.clientSrc)
+  if (/export const [A-Z][A-Z0-9_]* = '\/api\/dsh-hob\//.test(clientCode)) problems.push('src/client/routes.ts 仍有 `/api/dsh-hob/` 路由声明（应改为从 shared/routes.ts re-export）')
+  if (!clientCode.includes("from '../shared/routes.ts'")) problems.push('src/client/routes.ts 没有从 shared/routes.ts re-export')
+  for (const name of expected) {
+    if (!new RegExp('\\b' + name + '\\b').test(clientCode)) problems.push(`src/client/routes.ts 没有导出 ${name}`)
+  }
+  /** ③ server 8 个模块都必须引用同一个 shared 常量。 */
+  const serverSharedNames = new Set()
+  for (const s of input.servers) {
+    const code = stripCommentsOnly(s.src)
+    serverSharedNames.add(s.sharedName)
+    if (!code.includes("from '../shared/routes.ts'")) problems.push(`${s.file} 没有从 shared/routes.ts 取路由常量（仍有第二份定义）`)
+    if (/export const [A-Z][A-Z0-9_]* = '\/api\/dsh-hob\//.test(code)) problems.push(`${s.file} 仍有 /api/dsh-hob/ 路由声明（应改用 shared 常量）`)
+    const decl = new RegExp('export const ' + s.serverName + ' = ' + s.sharedName + '\\b')
+    if (!decl.test(code)) problems.push(`${s.file} 的 ${s.serverName} 不是从 ${s.sharedName} 派生`)
+  }
+  /** ④ 双向：shared 与 server 映射集合必须相等（少一条 = 有路由没人登记；多一条 = 幽灵映射）。 */
+  const missingInServer = [...expected].filter((n) => !serverSharedNames.has(n))
+  const extraInServer = [...serverSharedNames].filter((n) => !expected.has(n))
+  if (missingInServer.length > 0) problems.push(`服务端映射缺：${missingInServer.join(' / ')}`)
+  if (extraInServer.length > 0) problems.push(`服务端映射多：${extraInServer.join(' / ')}`)
+  return problems
+}
+{
+  const sharedSrc = readOr(join(root, 'src', 'shared', 'routes.ts'), '共享路由常量（src/shared/routes.ts）')
+  const clientRoutesSrc = readOr(join(CLIENT_DIR, 'routes.ts'), '客户端路由入口（src/client/routes.ts）')
+  const servers = ROUTE_SERVER_MODULES.map(([sharedName, rel, serverName]) => ({
+    file: rel, sharedName, serverName, src: readOr(join(root, rel), rel),
+  }))
+  const problems = routeSingleSourceProblems({ sharedSrc, clientSrc: clientRoutesSrc, servers })
+  if (problems.length === 0) {
+    ok('L-1 ✓ **路由单源**：8 条路由常量只在 `src/shared/routes.ts` 定义；client 全部 re-export、server 8 模块全部引用 —— **client/server 双向集合相等**')
+  } else for (const x of problems) bad('L · ' + x)
+  /** 负向对拍：把服务端改成第二份字面量、把 client 塞回一条内联路径 ⇒ 必须红。 */
+  const brokenServers = servers.map((s, i) => i === 2
+    ? { ...s, src: s.src.replace(/export const STAGES_ROUTE_PATH = STAGES_PATH/, "export const STAGES_ROUTE_PATH = '/api/dsh-hob/stages-old'") }
+    : s)
+  const brokenClient = clientRoutesSrc + "\nexport const INLINE = '/api/dsh-hob/stages'\n"
+  const neg1 = routeSingleSourceProblems({ sharedSrc, clientSrc: brokenClient, servers })
+  const neg2 = routeSingleSourceProblems({ sharedSrc, clientSrc: clientRoutesSrc, servers: brokenServers })
+  const bites = neg1.some((x) => x.includes('路由声明')) && neg2.some((x) => x.includes('路由声明') || x.includes('派生'))
+  if (!bites) bad('N-L · 负向对拍**没咬住**：client 塞回内联路径 / server 改成第二份字面量，判据仍不红')
+  else ok('N-L ✓ 负向对拍（client 塞回一条内联 `/api/dsh-hob/` / server 改成第二份字面量）⇒ 两条都必须红')
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// 输出
+// ══════════════════════════════════════════════════════════════════════════
 console.log('client 半边「宿主服务取用」核对 · dsh-hob')
 console.log(`扫描范围：src/client/**（${clientFiles.length} 个文件：${clientFiles.join(' · ')}）`)
 console.log('断言：A 零裸属性访问 · B 免 inject 读法在位 · C 逐字名锚定 · D 模块级 inject 不含命名空间 ·')
 console.log('      E Fiber 用 dispose · F 失败不静默 · G inflight 复位挂 promise · H configForms 正例 ·')
 console.log('      I 渲染值来自外部存储且该存储订阅了 form 自身（写入后回落显） ·')
-console.log('      J 零原生 select + 预设名本地化（键名有兜底）+ locale 零裸访问/不进 inject + 中英键集一致')
+console.log('      J 零原生 select + 预设名本地化（键名有兜底）+ locale 零裸访问/不进 inject + 中英键集一致 ·')
+console.log('      L 8 条路由常量集中 shared + client/server 双向等值')
 console.log('')
 for (const n of note) console.log('  ✓', n)
 for (const k of skip) console.log('  ·', k)

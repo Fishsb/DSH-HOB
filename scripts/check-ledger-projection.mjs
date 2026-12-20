@@ -389,7 +389,8 @@ console.log('')
     ), 'utf8')
     const r = await writer.applyProjection(tmp, {
       kind: 'verify', taskId: 'TSK-PROJ', verdict: 'pass', verifiedAt: '2026-11-25T01:00:00+08:00',
-      basis: ['check:pipeline 全绿'], verifier: 'session-verifier', verificationSession: 'session-verifier',
+      /** ⚠ R-11：basis 是「引用」不是自由文本；投影会新建 EVD 并写进 VER.evidence_refs，basis 用归档报告指针即可。 */
+      basis: ['archive/2026-11-25-projection/VERIFY.md'], verifier: 'session-verifier', verificationSession: 'session-verifier',
       criteriaRefs: ['AC-PROJ'], evidenceItems: [{ command: 'npm run check', exitCode: 0, reading: '全绿' }],
     })
     const units = writer.readProjectionUnits(tmp)
@@ -402,7 +403,50 @@ console.log('')
     if (evd[0]?.taken_at === undefined || evd[0]?.code_state === undefined) p.push('EVD 缺 taken_at / code_state')
     if (ver === undefined) p.push('VER 未创建')
     else if (!Array.isArray(ver.evidence_refs) || !ver.evidence_refs.includes(evd[0]?.id)) p.push('VER.evidence_refs 没有指向新建 EVD')
-    if (p.length === 0) ok('LP-18 ✓ 技术验证证据落成 EVD：command/exit_code/reading 齐全，VER.evidence_refs 指向它（数字 0 不再被读成空）')
+    /**
+     * ── V-01（2026-12-20）：**投影 waived 必须携带三件套且无 basis/evidence 也能过 C-26** ──
+     *   改前 ledger-projection 只写 waiver_source + waived_by、缺 waiver_reason，且要求 basis 非空
+     *   ⇒ 投影出的 waived 永远过不了 C-26/C-25。这里走真实 applyProjection 落盘路径验证。
+     */
+    const waived = await writer.applyProjection(tmp, {
+      kind: 'verify', taskId: 'TSK-PROJ', verdict: 'waived', verifiedAt: '2026-11-25T03:00:00+08:00',
+      basis: [], verifier: 'session-verifier', verificationSession: 'session-verifier',
+      criteriaRefs: ['AC-PROJ'], waiverSource: '用户批准豁免', waivedBy: 'user', waiverReason: '环境无可用真机',
+    })
+    const afterWaived = writer.readProjectionUnits(tmp)
+    const verW = afterWaived.find((u) => u.kind === 'verification' && u.status === 'waived')
+    if (!waived.ok) p.push(`waived 投影失败：${waived.reason}`)
+    if (verW === undefined) p.push('waived VER 未创建')
+    else {
+      if (verW.waiver_source !== '用户批准豁免' || verW.waived_by !== 'user' || verW.waiver_reason !== '环境无可用真机') {
+        p.push('waived VER 三件套没有完整落盘：' + JSON.stringify({ waiver_source: verW.waiver_source, waived_by: verW.waived_by, waiver_reason: verW.waiver_reason }))
+      }
+      const sc18 = await import(pathToFileURL(join(root, 'src', 'shared', 'stage-controls.ts')).href)
+      const wProblems = sc18.verificationProblems(verW, afterWaived)
+      if (wProblems.length > 0) p.push('投影 waived 未通过 C-26/C-25：' + JSON.stringify(wProblems))
+    }
+    /**
+     * V-01：runVerify 入口必须把 waiver 三件套原样交给投影；缺项必须在工具入口就拒。
+     * ⚠ 这里用 mock projector 只证「参数装配」，真实落盘由上面的 applyProjection 证。
+     */
+    const va18 = await import(pathToFileURL(join(root, 'src', 'modules', 'verify-action.ts')).href)
+    const seen18 = []
+    const runOk = JSON.parse(await va18.runVerify(
+      { taskId: 'TSK-PROJ', verdict: 'waived', verifiedAt: '2026-11-25T04:00:00+08:00', verifier: 'session-v', basis: [], waiverSource: '用户批准豁免', waivedBy: 'user', waiverReason: '环境无可用真机' },
+      { sessionId: 'session-v', projector: { apply: async (fact) => { seen18.push(fact); return { ok: true } } } },
+    ))
+    if (runOk.ok !== true) p.push('runVerify 合法 waived 被拒：' + JSON.stringify(runOk))
+    else if (seen18[0]?.waiverSource !== '用户批准豁免' || seen18[0]?.waivedBy !== 'user' || seen18[0]?.waiverReason !== '环境无可用真机') {
+      p.push('runVerify 没有把 waived 三件套传给投影：' + JSON.stringify(seen18[0]))
+    }
+    const runMissing = JSON.parse(await va18.runVerify(
+      { taskId: 'TSK-PROJ', verdict: 'waived', verifiedAt: '2026-11-25T04:00:00+08:00', verifier: 'session-v', waiverSource: '用户批准豁免', waiverReason: '环境无可用真机' },
+      { sessionId: 'session-v', projector: { apply: async () => ({ ok: true }) } },
+    ))
+    if (runMissing.ok !== false || !String(runMissing.reason).includes('waivedBy')) {
+      p.push('runVerify 缺 waivedBy 未在工具入口拒绝：' + JSON.stringify(runMissing))
+    }
+    if (p.length === 0) ok('LP-18 ✓ 技术验证证据落成 EVD：command/exit_code/reading 齐全，VER.evidence_refs 指向它；waived 无 basis/evidence 也能落盘并通过 C-26/C-25（V-01，含 runVerify 三件套装配）')
     else for (const x of p) bad(`LP-18 · ${x}`)
   } finally { cleanup(tmp) }
 }
@@ -422,7 +466,7 @@ console.log('')
     const p = []
     const g1 = gate.acceptanceGateOfLedger(tmp, 'TSK-PROJ')
     if (g1.ok === true) p.push('无 VER 时首条验收被放行（应先要求技术验证）')
-    await writer.applyProjection(tmp, { kind: 'verify', taskId: 'TSK-PROJ', verdict: 'pass', verifiedAt: new Date().toISOString(), basis: ['check'], verifier: 'session-v', verificationSession: 'session-v', criteriaRefs: ['AC-PROJ'], evidenceItems: [{ command: 'npm run check', exitCode: 0 }] })
+    await writer.applyProjection(tmp, { kind: 'verify', taskId: 'TSK-PROJ', verdict: 'pass', verifiedAt: new Date().toISOString(), basis: ['archive/2026-11-25-projection/VERIFY.md'], verifier: 'session-v', verificationSession: 'session-v', criteriaRefs: ['AC-PROJ'], evidenceItems: [{ command: 'npm run check', exitCode: 0 }] })
     const g2 = gate.acceptanceGateOfLedger(tmp, 'TSK-PROJ')
     if (g2.ok !== true) p.push('有 pass VER 后首条验收仍被拒：' + String(g2.reason ?? '').slice(0, 80))
     if (p.length === 0) ok('LP-19 ✓ 首条验收：无 VER ⇒ 拒（不跳技术验证）；有 pass VER ⇒ 允许首次落 ACC（死锁解除，前置条件不降）')
@@ -446,7 +490,7 @@ console.log('')
     writeFileSync(join(target, 'index.toml'), renderShard(units), 'utf8')
     const r = await writer.applyProjection(tmp, {
       kind: 'verify', taskId: 'TSK-PROJ', verdict: 'pass', verifiedAt: '2026-11-25T02:00:00+08:00',
-      basis: ['check'], verifier: 'session-v', verificationSession: 'session-v',
+      basis: ['archive/2026-11-25-projection/VERIFY.md'], verifier: 'session-v', verificationSession: 'session-v',
       criteriaRefs: ['AC-PROJ'], evidenceItems: [{ command: 'npm run check', exitCode: 0 }],
     })
     const after = writer.readProjectionUnits(tmp)
@@ -475,7 +519,11 @@ console.log('')
     mkdirSync(target, { recursive: true })
     /** LP-9b 的链：任务已 built，父方案 / 需求按现行契约齐全（C-5 / L-2 / RP-4 都要过）。 */
     writeFileSync(join(target, 'unit-01.toml'), renderShard(
-      chainFor({ 'TSK-PROJ': { status: 'built', built_by: 'session-dev', verify_refs: ['EVD-PASS'] } }),
+      [
+        ...chainFor({ 'TSK-PROJ': { status: 'built', built_by: 'session-dev', verify_refs: ['EVD-PASS'] } }),
+        /** ⚠ R-11：verification_refs / basis / example_results 指向的 EVD 必须是真实单元（否则按假引用拒绝）。 */
+        { id: 'EVD-PASS', kind: 'evidence', status: 'recorded', reading: '命令通过（LP-9b 夹具）' },
+      ],
     ), 'utf8')
     const fact = {
       kind: 'verdict', taskId: 'TSK-PROJ', verdict: 'pass', verifiedAt: '2026-11-08T12:00:00+08:00',
@@ -768,6 +816,31 @@ console.log('')
   if (threw) p.push('单分片读不出时**整体抛了** ⇒ 调用方会整次失败（O-09 复发）')
   else if (badRead.kind !== 'unreadable') p.push(`单分片坏时应返回 unreadable，实际 ${badRead.kind}`)
   else if (String(badRead.shard) !== 'unit-02.toml') p.push(`必须点名那个分片，实际点名 ${badRead.shard}`)
+  /** ④ **applyProjection 必须把「读不出」返回失败，而不是空账继续投影。** */
+  let badApply = null
+  try {
+    badApply = await writer.applyProjection(badDir, { kind: 'dispatch', taskId: 'TSK-LP16', target: 'session-dev', at: 1 })
+  } catch (e) {
+    badApply = { ok: true, reason: `THREW:${String(e?.message ?? e)}` }
+  }
+  if (badApply?.ok !== false || !String(badApply?.reason ?? '').includes('unit-02.toml')) {
+    p.push(`applyProjection 未 fail-closed：${JSON.stringify({ ok: badApply?.ok, reason: badApply?.reason })}`)
+  } else {
+    ok('LP-16b ✓ **负向对拍**：`applyProjection` 遇单分片读不出 ⇒ `ok:false` 且点名 `unit-02.toml`')
+  }
+
+  /** ⑤ **坏 TOML 必须返回 unparseable，而不是抛到顶层。** */
+  const parseDir = join(dir, 'bad-parse')
+  mkdirSync(join(parseDir, 'ledger', 'units'), { recursive: true })
+  writeFileSync(join(parseDir, 'ledger', 'units', 'unit-01.toml'), 'not a unit toml')
+  let parseRead
+  let parseThrew = false
+  try { parseRead = writer.readProjectionUnitsState(parseDir) } catch { parseThrew = true }
+  if (parseThrew || parseRead?.kind !== 'unparseable' || String(parseRead?.shard) !== 'unit-01.toml') {
+    p.push(`坏 TOML 未返回 unparseable/点名：${JSON.stringify({ threw: parseThrew, kind: parseRead?.kind, shard: parseRead?.shard })}`)
+  } else {
+    ok('LP-16c ✓ **负向对拍**：坏 TOML ⇒ `unparseable` 且点名 `unit-01.toml`（⛔ 不整体抛）')
+  }
   if (p.length === 0) {
     ok('LP-16 ✓ **负向对拍**：`readProjectionUnitsState` 三态齐备 —— 正常 ok / 目录不在 missing /'
       + ' 单分片坏 unreadable **且点名那个分片**（O-09：⛔ 不整体抛）')

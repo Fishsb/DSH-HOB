@@ -33,6 +33,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { resolveLedgerRoot, ledgerRootWhy } from '../server/doc-read.ts'
 import { declaredLedgerHome } from './orchestrator.ts'
+import { TASKS_PROGRESS_PATH } from '../shared/routes.ts'
 import {
   handleTasksProgress,
   TASKS_PROGRESS_SOURCE,
@@ -44,8 +45,8 @@ export const name = 'dsh-hob-tasks-progress-route'
 /** 机器可读的兼容标记；用于文档/诊断明确区分权威接口与旧接口。 */
 export const TASKS_PROGRESS_ROUTE_LEGACY = true
 
-/** 本路由路径（⚠ 与 `/api/dsh-hob/session-policy` 同族，⛔ 不撞名）。 */
-export const TASKS_PROGRESS_ROUTE_PATH = '/api/dsh-hob/tasks-progress'
+/** 本路由路径（⚠ 值来自 `shared/routes.ts` —— 客户端与这里同一份，⛔ 不各写一份）。 */
+export const TASKS_PROGRESS_ROUTE_PATH = TASKS_PROGRESS_PATH
 
 /** 统一 JSON 响应（⚠ 必须返回真 `Response`，理由见 `session-policy-route.ts:87-116`）。 */
 function json(status: number, body: unknown): Response {

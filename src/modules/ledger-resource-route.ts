@@ -25,9 +25,10 @@ import {
   STAGES_REASON_INDEX_UNREADABLE,
   STAGES_REASON_LEDGER_MISSING,
 } from '../shared/stages-index.ts'
+import { LEDGER_RESOURCE_PATH } from '../shared/routes.ts'
 
 export const name = 'dsh-hob-ledger-resource-route'
-export const LEDGER_RESOURCE_ROUTE_PATH = '/api/dsh-hob/ledger-resource'
+export const LEDGER_RESOURCE_ROUTE_PATH = LEDGER_RESOURCE_PATH
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {

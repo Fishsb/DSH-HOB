@@ -3,7 +3,7 @@
  * 持久效果队列判据。
  * ⚠ 使用临时目录，不碰真实账本、不连宿主。
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
@@ -37,17 +37,17 @@ try {
     const q = new EffectsQueue(path)
     let hits = 0
     q.handle('reply', { retry: [5, 20], run: async () => { hits++ } })
-    q.enqueue('reply', 'm1', { text: 'hello' })
+    const enq = q.enqueue('reply', 'm1', { text: 'hello' })
     q.start()
     await q.idle('reply')
-    if (hits === 1 && q.pending().length === 0) ok('Q-1 ✓ 成功执行一次后从持久队列删除')
-    else bad(`Q-1 · hits=${hits} pending=${q.pending().length}`)
+    if (hits === 1 && q.pending().length === 0 && enq.ok === true) ok('Q-1 ✓ 成功执行一次后从持久队列删除；enqueue 返回 ok:true')
+    else bad(`Q-1 · hits=${hits} pending=${q.pending().length} enq=${JSON.stringify(enq)}`)
   }
 
   // Q-2 失败退避，不丢
   {
     let t = 1000
-    const q = new EffectsQueue(join(tmp(), 'effects.json'), { now: () => t })
+    const q = new EffectsQueue(join(tmp(), 'effects.json'), { now: () => t, onError: () => {} })
     let hits = 0
     q.handle('reply', { retry: [10, 20], run: async () => { hits++; throw new Error('temporary') } })
     q.enqueue('reply', 'm2', { text: 'x' })
@@ -149,7 +149,7 @@ try {
   // Q-8 ordered 队头退避时，后续行不得越队
   {
     let t = 1000
-    const q = new EffectsQueue(join(tmp(), 'effects.json'), { now: () => t })
+    const q = new EffectsQueue(join(tmp(), 'effects.json'), { now: () => t, onError: () => {} })
     const seen = []
     q.handle('reply', { retry: [100, 100], ordered: true, run: async (_p, k) => {
       seen.push(k)
@@ -166,19 +166,27 @@ try {
     else bad(`Q-8 · seen=${JSON.stringify(seen)} headPending=${headPending} nextPending=${nextStillPending}`)
   }
 
-  // N-Q1 负向对拍：持久化文件坏损时按空队列恢复，不能假装还有任务
+  // N-Q1 负向对拍：坏 JSON 必须**隔离并暴露 recovered**，⛔ 不许静默读成空队还按通过
   {
-    const path = join(tmp(), 'effects.json')
-    writeFileSync(path, '{broken')
+    const dir = tmp()
+    const path = join(dir, 'effects.json')
+    const raw = '{"version":1,"nextSeq":1,"rows":[{"kind":"reply"'
+    writeFileSync(path, raw)
     const q = new EffectsQueue(path)
-    if (q.pending().length === 0) ok('N-Q1 ✓ 负向对拍（坏 JSON）⇒ 空队列恢复，不抛错')
-    else bad('N-Q1 · 坏 JSON 后仍读到任务')
+    const evidenceName = readdirSync(dir).find((n) => n.startsWith('effects.json.corrupt-'))
+    const evidence = evidenceName === undefined ? undefined : readFileSync(join(dir, evidenceName), 'utf8')
+    const exposed = typeof q.recovered === 'string' && q.recovered.includes('已隔离坏档')
+    if (exposed && evidence === raw && q.pending().length === 0) {
+      ok('N-Q1 ✓ 负向对拍（坏 JSON）⇒ 隔离并暴露 recovered、原字节完整保留，⛔ 不再当“空队恢复”通过')
+    } else {
+      bad(`N-Q1 · recovered=${q.recovered ?? 'undefined'} evidence=${evidence === raw ? 'ok' : 'missing'} pending=${q.pending().length}`)
+    }
   }
 
   // N-Q2 负向对拍：去掉 ordered 后，队尾会越队执行
   {
     let t = 1000
-    const q = new EffectsQueue(join(tmp(), 'effects.json'), { now: () => t })
+    const q = new EffectsQueue(join(tmp(), 'effects.json'), { now: () => t, onError: () => {} })
     const seen = []
     q.handle('reply', { retry: [100, 100], ordered: false, run: async (_p, k) => {
       seen.push(k)
@@ -268,6 +276,35 @@ try {
       ok('N-Q4 ✓ 负向对拍（锁主仍活 / 判不出 / 锁坏）⇒ 三种都 fail-closed，原锁字节不动')
     } else {
       bad(`N-Q4 · ${JSON.stringify(results)}`)
+    }
+  }
+
+  // N-Q5 负向对拍：persist 失败必须让 enqueue 返回可判读错误，且 pending 可见
+  {
+    const d = tmp()
+    const blocker = join(d, 'blocked')
+    writeFileSync(blocker, 'not-a-dir')
+    const path = join(blocker, 'effects.json')
+    const logged = []
+    const origError = console.error
+    let res
+    let q
+    let pendingRows = -1
+    console.error = (...args) => { logged.push(args.map((x) => String(x)).join(' ')) }
+    try {
+      q = new EffectsQueue(path, { exclusive: false })
+      res = q.enqueue('reply', 'p1', { v: 1 })
+      pendingRows = q.pending('reply', 'p1').length
+    } finally {
+      console.error = origError
+    }
+    const note = typeof q?.lastErrorNote === 'string' ? q.lastErrorNote : ''
+    const loggedPending = logged.some((line) => line.includes('pending') && line.includes('1'))
+    if (res?.ok === false && res?.error !== undefined && res?.pending === 1
+      && pendingRows === 1 && logged.length > 0 && loggedPending && note.includes('pending')) {
+      ok('N-Q5 ✓ 负向对拍（persist 失败）⇒ enqueue 返回 ok:false + error + pending，缺省 onError 记录且行仍可见')
+    } else {
+      bad(`N-Q5 · res=${JSON.stringify(res)} rows=${pendingRows} logged=${JSON.stringify(logged)}`)
     }
   }
 } finally {

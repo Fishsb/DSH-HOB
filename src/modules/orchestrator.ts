@@ -1598,8 +1598,8 @@ export interface HobOrchestrator {
  *   显式声明，正是"这个部署把账本放哪"的**唯一权威值** —— 这里只是把它读出来用。
  *
  * ⚠ 判据是**字符串且非空**：条目配置里可能没有这个键（别的部署）、
- *   也可能是空串（= 用 `doc-read.ts` 的兄弟目录缺省）。两种都返回 `''`，
- *   由 `resolveLedgerRoot` 决定落点。
+ *   也可能是空串（= 没配 `ledgerHome`，下游判不出）。两种都返回 `''`，
+ *   由 `resolveLedgerRoot` 落成 fail-closed（⛔ 没有兄弟目录缺省）。
  *
  * ⚠ **2026-10-10 起导出**：`bus.ts` 的「待投递」记账（`hob_spawn` / `hob_send`）
  *   也要解析账本落点 —— 复用**同一个**解析入口，避免出现第二个实现点
@@ -1647,7 +1647,7 @@ export function declaredLedgerHome(svcCtx: any): string {
  *     · `armRecheck()`：扫到 0 个文件 ⇒ `hasUnsettled` 恒假 ⇒ `nextRecheckDelay(false, …)`
  *       = `undefined` ⇒ **`clearRecheckTimer()` 当场执行** ⇒ **T5 定时复查被静默关闭**；
  *     · `reachabilityFor()`：`resolveLedgerRoot('', '', wsRoot)` 在 `home===''` 时
- *       **退回缺省兄弟目录**（`doc-read.ts:108`）⇒ 读的是**另一个位置**
+ *       会**按旧口径猜一个落点**（该兜底档现已删除）⇒ 读的是**另一个位置**
  *       ⇒ 读数落成 `'ledger-unreachable'`，与"账本真的不存在"**逐字相同**。
  *   ⇒ ⚠ 后果（多账本 / 深搜歧义布局）：**派发的回执永不结算，且没有任何周期性补偿**，
  *     而运行期**只有装配期一条 warn**（`logger.debug`，默认看不见）。
@@ -1713,7 +1713,7 @@ export function ledgerHomeDiag(svcCtx: any): LedgerHomeDiag {
     if (hit !== '') return { kind: 'ok', home: hit }
   }
   return { kind: 'absent', home: '',
-    reason: '条目配置里**没有非空 `ledgerHome`** ⇒ 落回缺省的兄弟目录（⛔ 那不是"账本是空的"）' }
+    reason: '条目配置里**没有非空 `ledgerHome`** ⇒ 账本根判不出（⛔ 没有兄弟目录兜底，也不是"账本是空的"）' }
 }
 
 /**
@@ -1915,7 +1915,7 @@ export function apply(ctx: any): void {
      */
     /**
      * ⚠ 2026-11-11：归约逻辑已搬到 `orchestrator-phase-readings.ts` 的 `targetPresetAt`
-     *   （那边可单独读、单独测，不必翻这个 6800 行的闭包）。
+     *   （那边可单独读、单独测，不必翻这个超长闭包）。
      *
      * ⚠⚠ **但 `hobBus.presetOf(...)` 这个调用点必须留在本文件** ——
      *   `check:orch` 的 J3 判的是「**编排侧**的预设读数经总线单点进入」，
@@ -3169,8 +3169,7 @@ export function apply(ctx: any): void {
          * ⚠⚠ **解析不到 `ledgerHome` 必须单独成档**（2026-10-21 · 第 326 轮 · **甲-7** 要求 1）——
          *
          * 改前这里直接把 `declaredLedgerHome()` 的空串喂给 `resolveLedgerRoot('', '', wsRoot)`
-         * ⇒ 它在 `home === ''` 时**退回缺省的兄弟目录**（`doc-read.ts:108`，
-         *   `resolve(dirname(ws), DEFAULT_LEDGER_DIR, base)`）⇒ 读的是**另一个位置**
+         * ⇒ 它在 `home === ''` 时会**按旧口径猜一个落点**（该兜底档现已删除）⇒ 读的是**另一个位置**
          * ⇒ 落成 `'ledger-unreachable'`，与"这个工作区真的没有账本"**逐字相同**。
          * ⚠ 这正是甲-7 要求 1 点名的"三件事说成同一句"。
          * ⇒ 现在**先问诊断**：`kind !== 'ok'` ⇒ 直接落 `'ledger-home-unresolved'`
@@ -4562,7 +4561,9 @@ export function apply(ctx: any): void {
                 code: 'ledger-unreadable',
                 message: gateRead.kind === 'missing'
                   ? `账本目录不存在（${ledgerRoot}/ledger/units）⇒ 判不出这些任务是否真实存在，⛔ 不按"没有缺口"放行。`
-                  : `账本分片 \`${gateRead.shard}\` 读不出来（${gateRead.code}）⇒ 判不出这些任务是否真实存在，⛔ 不整体抛、也不放行。`,
+                  : gateRead.kind === 'unparseable'
+                    ? `账本分片 \`${gateRead.shard}\` 解析失败（${gateRead.why}）⇒ 判不出这些任务是否真实存在，⛔ 不整体抛、也不放行。`
+                    : `账本分片 \`${gateRead.shard}\` 读不出来（${gateRead.code}）⇒ 判不出这些任务是否真实存在，⛔ 不整体抛、也不放行。`,
               }],
             }
           }
@@ -8719,8 +8720,7 @@ export function createHobOrchTools(
         evidenceRefs?: string[]
         nonconformanceRefs?: string[]
         sendBackTo?: 'back-to-requirement' | 'back-to-plan' | 'back-to-task'
-        waiverSource?: string
-        waivedBy?: string
+        waiverSource?: string; waivedBy?: string; waiverReason?: string
         riskReviewRefs?: string[]
       }
       | {
@@ -10653,6 +10653,7 @@ export function createHobOrchTools(
         exampleResults?: JsonValue
         verdict?: 'pass' | 'send-back' | 'waived'
         verifier?: string
+        waiverSource?: string; waivedBy?: string; waiverReason?: string
         verificationSession?: string
         criteriaRefs?: JsonValue
         nonconformanceRefs?: JsonValue

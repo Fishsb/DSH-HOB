@@ -2685,7 +2685,7 @@ export function runTableIntegrity({ bad, ok }) {
 }
 
 /** 断言 I：正本无未渲染占位标记（需 `await import` 渲染器 ⇒ async）。 */
-export async function runResidualMarkers({ bad, ok }) {  // ── 断言 I · 正本无残留标记（2026-10-11 新增 · 第 47 轮 · 结构改造④）────────
+export async function runResidualMarkers({ bad, ok, skip }) {  // ── 断言 I · 正本无残留标记（2026-10-11 新增 · 第 47 轮 · 结构改造④）────────
   /**
    * **正本里不得存在未渲染的占位标记**（清单派生自账本根，见 `derivePrimaryFiles()`）。
    *
@@ -2701,6 +2701,7 @@ export async function runResidualMarkers({ bad, ok }) {  // ── 断言 I · �
    * ⚠ **空态给读数**（正本里没有标记是**正常状态**，不是"没查"）。
    */
   if (LEDGER_ROOT === undefined) {
+    const skipSink = typeof skip === 'function' ? skip : () => {}
     skipSink('I ✓ 正本无残留标记【跳过】—— 账本区读不到（工作区之外），**不代表通过**'
       + '（跳过位置：scripts/check-gitignore.mjs 的 LEDGER_ROOT 解析）')
   } else {
@@ -3486,5 +3487,219 @@ export function runLedgerCure({ ok, bad, alarm, skip }) {
     ok(`Z ✓ 节标面：正本 ${targets.root.length} 份里 **${secRefs} 处** \`§x.y\` 引用`
       + `（检索范围 = 同一份文件 ∪ **该行指明的卷/文件**；⚠ 未指明载体的按"指不到"报）`
       + `；**指不到 ${secDangling} 处**（⚠ 只报不拦）`)
+  }
+}
+/**
+ * 断言 · 文档关键数字与权威来源同口径（FIX-F · R-18/R-22 · 2026-12-20）
+ *
+ * 它治的病：同一事实在 README / STATUS / FIX-RESULT / REMAINING 各写一个数，
+ * 互相对不上而**没有任何判据读它们**（2026-12-19 文档审计：42 vs 41/40、
+ * 0 vs 68、100/0/5/6/1 vs 106/3/2/1、51 vs 50/48）。
+ *
+ * 口径（⚠ 全部从权威来源派生，⛔ 不手抄第二份）：
+ *   D-1 判定函数 = 源码里 `export function *Problems|Gate|Health|Valid` + 显式登记，
+ *       排除共享辅助证据解析器 `evidenceRefProblems`（索引里单列，不计入 42）。
+ *   D-2 判据族数 = `package.json` 的 `check:*` 减去不进聚合入口的 6 个；
+ *       并要求 `check-all.mjs` 的 `FAMILY_FLOOR` 与实测一致。
+ *   D-3 缺陷债 = 0：STATUS 的 `已修-未机器化`、check-audit-status 的 `MACHINE_GAP_MAX`、
+ *       REMAINING 的债务标题三处同口径。
+ *   D-4 FIX-RESULT 四处当前口径 = 100/0/5/6/1（§1 汇总行 / 算术校验行 / §2 总表 / §4·§5 标题）。
+ *   D-5 STATUS 的 README 行号 = 133/169/239，卷清单 = 14 卷 / VOL1~VOL14。
+ *   D-6 architecture-overview = 五组机检断言（且无「四组机检断言」「6800」）。
+ *   D-7 review-briefs 每页有 `snapshot_commit`，引用的 `src/*.ts:行` 不越界。
+ *
+ * ⚠ 每条都有内存负向对拍（D-9）：把 42→41 / 100→106 / 0→68 造进内存副本，
+ *   同一套扫描必须分别变红；⛔ 不落盘。
+ */
+export function runDocCounts({ bad, ok }) {
+  const readText = (rel) => { try { return readFileSync(join(root, rel), 'utf8') } catch { return '' } }
+  const mustRead = (rel) => { const s = readText(rel); if (s === '') bad('D 读不到 `' + rel + '` ⇒ 数字口径失去基准（⛔ 不按通过处理）'); return s }
+  const uniqNumbers = (text, re) => {
+    const out = []
+    let m
+    while ((m = re.exec(text)) !== null) { const n = Number(m[1]); if (Number.isSafeInteger(n) && !out.includes(n)) out.push(n) }
+    return out
+  }
+  const eq = (label, actual, expected) => {
+    if (actual === expected) ok(label + ' ✓ = ' + String(expected))
+    else bad(label + ' ✗ 实测 ' + String(actual) + ' ≠ 期望 ' + String(expected))
+  }
+
+  // ── D-1 判定函数 42 ──────────────────────────────────────────────
+  const EXTRA = ['evaluateGate', 'gateScopeUnits', 'gateProblemsAt', 'returnStageOf', 'ledgerHealthOf', 'riskGateRequirements']
+  const AUXILIARY = ['evidenceRefProblems']
+  let judgementCount = 0
+  for (const f of readdirSync(join(root, 'src', 'shared')).filter((x) => x.endsWith('.ts'))) {
+    const src = readFileSync(join(root, 'src', 'shared', f), 'utf8')
+    for (const line of src.split(String.fromCharCode(10))) {
+      const m = line.match(/^export function ([A-Za-z0-9_]+)/)
+      if (m === null) continue
+      const n = m[1]
+      if (!/(Problems|Gate|Health|Valid)$/.test(n) && !EXTRA.includes(n)) continue
+      if (AUXILIARY.includes(n)) continue
+      judgementCount += 1
+    }
+  }
+  const JUDGEMENT_DOCS = [
+    ['README.md', /(\d+)\s*个判定函数/g],
+    ['kit/drafts/architecture-overview.md', /(\d+)\s*个判定函数/g],
+    ['kit/drafts/review-briefs/README.md', /(\d+)\s*个判定函数/g],
+    ['kit/drafts/review-briefs/_TEMPLATE.md', /(\d+)\s*个判定函数/g],
+    ['kit/drafts/review-briefs/shared.md', /(\d+)\s*个判定函数/g],
+    ['kit/drafts/judgement-index.md', /(\d+)\s*个判定函数/g],
+    ['kit/drafts/judgement-index.md', /(\d+)\s*个函数全是散的/g],
+    ['docs/optimization-plan/REMAINING.md', /(\d+)\s*个判定/g],
+    ['scripts/check-family-catalog.json', /(\d+)\s*个判定函数/g],
+  ]
+  const judgementClaims = []
+  for (const [rel, re] of JUDGEMENT_DOCS) {
+    const text = mustRead(rel)
+    for (const n of uniqNumbers(text, re)) judgementClaims.push({ rel, n })
+  }
+  {
+    const wrong = judgementClaims.filter((x) => x.n !== judgementCount)
+    if (wrong.length === 0) ok('D-1 ✓ 文档里的判定函数数 = ' + String(judgementCount) + '（' + String(judgementClaims.length) + ' 处口径）')
+    else for (const x of wrong) bad('D-1 ✗ `' + x.rel + '` 写 ' + String(x.n) + ' 个判定函数，实际 ' + String(judgementCount))
+  }
+
+  // ── D-2 判据族数（派生）─────────────────────────────────────────
+  let pkg = {}
+  try { pkg = JSON.parse(readText('package.json')) } catch { bad('D-2 读不到 / 解析不了 package.json ⇒ 族数失去基准') }
+  const NON_AGGREGATE = ['check:all', 'check:preflight', 'check:tasks-route-http', 'check:quick', 'check:doc-shape', 'check:build:strict']
+  const allCheck = Object.keys(pkg.scripts ?? {}).filter((k) => k.startsWith('check:'))
+  const familyCount = allCheck.filter((k) => !NON_AGGREGATE.includes(k)).length
+  const floorMatch = readText('scripts/check-all.mjs').match(/export const FAMILY_FLOOR = (\d+)/)
+  const familyFloor = floorMatch === null ? NaN : Number(floorMatch[1])
+  eq('D-2a FAMILY_FLOOR 与实测族数一致', familyFloor, familyCount)
+  {
+    const readmeFamily = uniqNumbers(readText('README.md'), /(\d+)\s*族判据/g)
+    if (readmeFamily.length === 1 && readmeFamily[0] === familyCount) ok('D-2b ✓ README 族数 = ' + String(familyCount))
+    else bad('D-2b ✗ README 族数 = ' + JSON.stringify(readmeFamily) + '，实际 ' + String(familyCount))
+    const statusFamily = uniqNumbers(readText('docs/audit/business-logic-review/STATUS.md'), /FAMILY_FLOOR = (\d+)/g)
+    if (statusFamily.length === 1 && statusFamily[0] === familyCount) ok('D-2c ✓ STATUS 的 FAMILY_FLOOR = ' + String(familyCount))
+    else bad('D-2c ✗ STATUS 的 FAMILY_FLOOR = ' + JSON.stringify(statusFamily) + '，实际 ' + String(familyCount))
+  }
+
+  // ── D-3 缺陷债 0 ─────────────────────────────────────────────────
+  const STATUS_REL = 'docs/audit/business-logic-review/STATUS.md'
+  const statusText = mustRead(STATUS_REL)
+  const debtInStatus = (() => { const m = statusText.match(/\| [^|\n]*已修-未机器化[^|\n]* \| \*\*(\d+)\*\* \|/); return m === null ? null : Number(m[1]) })()
+  const debtCapMatch = readText('scripts/check-audit-status.mjs').match(/const MACHINE_GAP_MAX = (\d+)/)
+  const debtCap = debtCapMatch === null ? null : Number(debtCapMatch[1])
+  const debtRemaining = (() => { const m = readText('docs/optimization-plan/REMAINING.md').match(/缺陷债：还剩 (\d+) 条/); return m === null ? null : Number(m[1]) })()
+  eq('D-3a STATUS 的 已修-未机器化', debtInStatus, 0)
+  eq('D-3b check-audit-status 的 MACHINE_GAP_MAX', debtCap, 0)
+  eq('D-3c REMAINING 的缺陷债标题', debtRemaining, 0)
+  if (readText('docs/optimization-plan/REMAINING.md').includes('superseded_by')) ok('D-3d ✓ REMAINING 标了 superseded_by / 历史快照')
+  else bad('D-3d ✗ REMAINING 没标 superseded_by（历史快照会与当前口径混读）')
+
+  // ── D-4 FIX-RESULT 四处当前口径 100/0/5/6/1 ─────────────────────
+  const counts = { '已修': 0, '已排除': 0, '按设计处理': 0, '未修': 0 }
+  for (const line of statusText.split(String.fromCharCode(10))) {
+    const m = line.match(/^\| ([RSTO]-\d{2}) \| ([^|]+) \|/)
+    if (m !== null && Object.prototype.hasOwnProperty.call(counts, m[2].trim())) counts[m[2].trim()] += 1
+  }
+  const expected = [counts['已修'], 0, counts['已排除'], counts['按设计处理'], counts['未修']]
+  const fixText = mustRead('docs/audit/business-logic-review/FIX-RESULT.md')
+  const fixProblems = []
+  const p1 = fixText.match(/REVIEW 的 112 条缺陷：(\d+) 条已修 · (\d+) 条已修-未机器化 · (\d+) 条已排除 · (\d+) 条按设计处理 · (\d+) 条未修/)
+  if (p1 === null) fixProblems.push('§1 汇总行形状缺失')
+  else { const got = p1.slice(1).map(Number); if (JSON.stringify(got) !== JSON.stringify(expected)) fixProblems.push('§1 = ' + JSON.stringify(got)) }
+  const p2 = fixText.match(/✅ 校验：(\d+) \+ (\d+) \+ (\d+) \+ (\d+) \+ (\d+) = \*{0,2}(\d+)\*{0,2}/)
+  if (p2 === null) fixProblems.push('算术校验行缺失')
+  else { const got = p2.slice(1, 6).map(Number); if (JSON.stringify(got) !== JSON.stringify(expected)) fixProblems.push('算术校验 = ' + JSON.stringify(got)) }
+  const table = { '已修': /\| \*\*已修\*\* \| \*\*(\d+)\*\*/, '已排除': /\| \*\*已排除\*\*[^\n]*\| \*\*(\d+)\*\*/, '按设计处理': /\| \*\*按设计处理\*\* \| \*\*(\d+)\*\*/, '未修': /\| \*\*未修\*\* \| \*\*(\d+)\*\*/ }
+  for (const [k, re] of Object.entries(table)) {
+    const m = fixText.match(re)
+    if (m === null) fixProblems.push('§2 表缺 ' + k + ' 行')
+    else if (Number(m[1]) !== counts[k]) fixProblems.push('§2 表 ' + k + ' = ' + m[1])
+  }
+  const p4 = fixText.match(/## §4 已排除（\*\*(\d+)\*\* 条/)
+  if (p4 === null || Number(p4[1]) !== counts['已排除']) fixProblems.push('§4 标题 已排除 ≠ ' + String(counts['已排除']))
+  const p5 = fixText.match(/## §5 未修的 (\d+) 条 · 按设计的 (\d+) 条/)
+  if (p5 === null || Number(p5[1]) !== counts['未修'] || Number(p5[2]) !== counts['按设计处理']) fixProblems.push('§5 标题 未修/按设计 ≠ ' + String(counts['未修']) + '/' + String(counts['按设计处理']))
+  if (fixProblems.length === 0) ok('D-4 ✓ FIX-RESULT 四处当前口径 = ' + expected.join('/') + '（§1 · 校验行 · §2 表 · §4/§5 标题）')
+  else for (const x of fixProblems) bad('D-4 ✗ ' + x + '，期望 ' + expected.join('/'))
+
+  // ── D-5 STATUS 的 README 行号与卷清单 ────────────────────────────
+  {
+    const want = ['README:133', 'README:169', 'README:239', '14 卷', 'VOL1~VOL14']
+    const missing = want.filter((s) => !statusText.includes(s))
+    if (missing.length === 0) ok('D-5 ✓ STATUS 的 README 行号 133/169/239 与 14 卷 / VOL1~VOL14 在位')
+    else bad('D-5 ✗ STATUS 缺：' + missing.join(' / '))
+  }
+
+  // ── D-6 architecture-overview 五组 / 无 6800 ─────────────────────
+  {
+    const arch = mustRead('kit/drafts/architecture-overview.md')
+    const probs = []
+    if (!arch.includes('五组机检断言')) probs.push('缺「五组机检断言」')
+    if (arch.includes('四组机检断言')) probs.push('仍有「四组机检断言」')
+    if (/6800\s*行/.test(arch)) probs.push('仍有 6800 行固定读数')
+    if (probs.length === 0) ok('D-6 ✓ architecture-overview：五组 / 无「四组」/ 无 6800 固定读数')
+    else for (const p of probs) bad('D-6 ✗ ' + p)
+  }
+
+  // ── D-7 review-briefs 的 snapshot_commit 与行号不越界 ────────────
+  {
+    const dir = join(root, 'kit', 'drafts', 'review-briefs')
+    const files = readdirSync(dir).filter((f) => f.endsWith('.md') && f !== 'README.md' && f !== '_TEMPLATE.md')
+    const problems = []
+    for (const f of files) {
+      const src = readText('kit/drafts/review-briefs/' + f)
+      if (!/`?\*{0,2}snapshot_commit\*{0,2}`?\s*[：:]\s*`?[0-9a-f]{40}`?/.test(src)) problems.push(f + ' 缺 snapshot_commit')
+      const re = /(src\/[A-Za-z0-9_./-]+\.(?:ts|tsx)):(\d+)/g
+      let m
+      while ((m = re.exec(src)) !== null) {
+        const abs = join(root, m[1])
+        let text = ''
+        try { text = readFileSync(abs, 'utf8') } catch { problems.push(f + ' 引用不存在的 ' + m[1]); continue }
+        const total = text.split(String.fromCharCode(10)).length
+        if (Number(m[2]) > total) problems.push(f + ' 行号越界 ' + m[1] + ':' + m[2] + '（仅 ' + String(total) + ' 行）')
+      }
+    }
+    if (files.length === 0) bad('D-7 一页 review-brief 都没扫到 ⇒ 本组没有对象（⛔ 不按通过处理）')
+    else if (problems.length === 0) ok('D-7 ✓ review-briefs ' + String(files.length) + ' 页：snapshot_commit 齐备 · 引用的源码行号不越界')
+    else for (const p of problems.slice(0, 6)) bad('D-7 ✗ ' + p)
+  }
+
+  // ── D-8 历史路径 / 注释 / intake 口径 ────────────────────────────
+  {
+    const probs = []
+    const readme = readText('README.md')
+    if (readme.includes('.hob/INIT.md')) probs.push('README 仍引用 .hob/INIT.md')
+    const pkgText = readText('package.json')
+    if (pkgText.includes('第 2/3 项')) probs.push('package.json 注释仍写「第 2/3 项」')
+    if (pkgText.includes('后两份')) probs.push('package.json 注释仍写「后两份」')
+    const staleComment = ['留空 ⇒ 用兄弟目录缺省', '落回缺省的兄弟目录', '退回缺省的兄弟目录', '不配也能正确工作']
+    for (const rel of ['src/server/doc-read.ts', 'src/modules/tools.ts', 'src/modules/orchestrator.ts']) {
+      const text = readText(rel)
+      for (const s of staleComment) if (text.includes(s)) probs.push(rel + ' 仍含旧派生口径「' + s + '」')
+    }
+    for (const f of ['notes-mechanism.md', 'notes-budget.md', 'notes-evidence.md', 'notes-handover.md']) {
+      const text = readText('preset/dsh-hob/spec/' + f)
+      if (text.includes('intake 七节')) probs.push(f + ' 仍写「intake 七节」')
+      if (!text.includes('intake 十节')) probs.push(f + ' 未写「intake 十节」')
+    }
+    const handover = readText('preset/dsh-hob/spec/notes-handover.md')
+    if (!handover.includes('The five steps') || !handover.includes('历史原文')) probs.push('notes-handover 未把 The five steps 标为历史原文')
+    if (probs.length === 0) ok('D-8 ✓ 历史路径 / package 注释 / notes intake 十节 / The five steps 历史标记 全部收口')
+    else for (const p of probs) bad('D-8 ✗ ' + p)
+  }
+  // ── D-9 负向对拍（内存里造三份必错变体）──────────────────────────
+  {
+    const readmeBad = readText('README.md').replace('42 个判定函数', '41 个判定函数')
+    const claimsBad = uniqNumbers(readmeBad, /(\d+)\s*个判定函数/g)
+    const fixBad = fixText.replace('100 条已修', '106 条已修')
+    const p1Bad = fixBad.match(/REVIEW 的 112 条缺陷：(\d+) 条已修/)
+    const statusBad = statusText.replace(/\| [^|\n]*已修-未机器化[^|\n]* \| \*\*\d+\*\* \|/, '| ⚠ 已修-未机器化 | **68** |')
+    const debtBad = (() => { const m = statusBad.match(/\| [^|\n]*已修-未机器化[^|\n]* \| \*\*(\d+)\*\* \|/); return m === null ? null : Number(m[1]) })()
+    const caught = [
+      claimsBad.includes(41),
+      p1Bad !== null && Number(p1Bad[1]) === 106,
+      debtBad === 68,
+    ]
+    if (caught.every(Boolean)) ok('D-9 ✓ 负向对拍：42→41 / 100→106 / 0→68 三份内存变体分别被同一套扫描咬住（⛔ 不落盘）')
+    else bad('D-9 ✗ 负向对拍失败（' + JSON.stringify(caught) + '）⇒ 上述数字判据是假绿')
   }
 }

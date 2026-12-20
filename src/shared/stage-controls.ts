@@ -198,6 +198,7 @@ export interface StageControlUnit {
   criteria_refs?: string[]
   waiver_source?: string
   waived_by?: string
+  waiver_reason?: string
   skip_reason?: string
   rollback_refs?: string[]
   monitoring_refs?: string[]
@@ -252,6 +253,13 @@ export interface StageControlProblem {
   rule: string
   unit: string
   why: string
+  /**
+   * 归因（可选）：这条问题落到最早失效阶段。
+   *
+   * ⚠ 只用于 {@link evaluateGate} 的 `returnStage` 读数；⛔ 不参与
+   *   `rule` / `unit` / `why` 的既有口径，也不改任何判据的拦截结果。
+   */
+  cause?: BlockCause
 }
 
 /** Gate actions: forward and repair are separate. */
@@ -283,6 +291,15 @@ export interface GateDecision {
    * ⚠ 缺省仍按旧话术渲染（`gateMessageOf`），⛔ 不破坏既有调用方。
    */
   reason?: string
+  /**
+   * ── **R-10：`return` 要退回到哪一步（生产读数）** ────────────────────────
+   *
+   * ⚠ 改前 `returnStageOf` 全仓零生产调用（只有机检 SC-6 直接调它）——
+   *   "看起来有人调用"的假接线。现在由 {@link evaluateGate} 按 blockers 的
+   *   `cause` / rule 归因算出，并由 `tools.ts:gateMessageOf` 渲染进拒绝话术。
+   * ⚠ 判不出 ⇒ **缺省**（⛔ 不猜一个 stage 冒充结论）。
+   */
+  returnStage?: StageId
   /**
    * ── **O-01：本次判定**没有真正过门禁**的显式标记** ──────────────────────────
    *
@@ -738,6 +755,11 @@ export function acceptanceProblems(u: StageControlUnit, units: readonly StageCon
     if (session === '') out.push({ rule: 'C-7', unit: id, why: '验收通过但缺独立验收会话（acceptance_session）' })
     else if (session === builder) out.push({ rule: 'C-7', unit: id, why: '独立验收会话与实现者相同（acceptance_session == built_by）' })
     if (arr(u.verification_refs).length === 0) out.push({ rule: 'C-7', unit: id, why: '验收通过但缺技术验证证据（verification_refs 为空）' })
+    /**
+     * R-11：`verification_refs` 不能只判"非空"—— 必须逐条解析到真实 EVD。
+     * ⚠ `basis` / `evidence_refs` 走同一个 {@link evidenceRefProblems}（⛔ 不在这里另写一份）。
+     */
+    out.push(...evidenceRefProblems(u, units, 'C-7'))
     if (arr(u.example_results).length === 0) out.push({ rule: 'C-7', unit: id, why: '验收通过但缺用户例子逐条结果（example_results 为空）' })
     else {
       /**
@@ -835,9 +857,25 @@ export function verificationProblems(
   const id = txt(u.id) || '(verification)'
   const status = txt(u.status)
   if (!['pass', 'send-back', 'waived'].includes(status)) return out
-  if (arr(u.basis).length === 0 && arr(u.evidence_refs).length === 0) {
+  /**
+   * ── **V-01（2026-12-20）：合法 waived 是豁免，⛔ 不要求 basis / evidence** ──
+   *   改前 C-25 的「缺依据」对 waived 也开火 ⇒ verificationReady 认三件套、
+   *   verificationProblems 却永远报 C-25 ⇒ allTasksVerified 拒绝 ⇒ G4 死卡
+   *   （独立探针：三件套齐全但无证据 ⇒ activeStage=5 / G4 / blockedBy 缺依据）。
+   *   ⇒ waived 的**唯一**字段判据是 C-26 三件套（source / by / reason）：
+   *     齐备 ⇒ 本条不再产生任何 C-25；缺任一 ⇒ C-26 点名（下面处理）。
+   *   ⚠ 只豁免「没有验证行为」的 waived；pass / send-back 仍必须可复核。
+   */
+  const waived = status === 'waived'
+  if (!waived && arr(u.basis).length === 0 && arr(u.evidence_refs).length === 0) {
     out.push({ rule: 'C-25', unit: id, why: '技术验证结论缺依据（basis / evidence_refs 均为空）' })
   }
+  /**
+   * R-11：`basis` 只有自由文本（例如「我检查过了」）不算依据 —— 每条引用必须是真实 EVD。
+   * ⚠ 与 `acceptanceProblems` 共用 {@link evidenceRefProblems}，⛔ 不许两处各写一份解析。
+   * ⚠ V-01：waived 不声明证据 ⇒ 不跑引用解析（否则空 basis 会被当成「没有可复核引用」）。
+   */
+  if (!waived) out.push(...evidenceRefProblems(u, units, 'C-25'))
   if (txt(u.verified_at) === '' || !Number.isFinite(Date.parse(txt(u.verified_at)))) {
     out.push({ rule: 'C-25', unit: id, why: '技术验证缺可解析的 verified_at' })
   }
@@ -861,8 +899,21 @@ export function verificationProblems(
   if (status === 'send-back' && txt(u.send_back_to) === '') {
     out.push({ rule: 'C-26', unit: id, why: '技术验证退回但缺 send_back_to' })
   }
-  if (status === 'waived' && (txt(u.waiver_source) === '' || txt(u.waived_by) === '')) {
-    out.push({ rule: 'C-26', unit: id, why: '技术验证豁免必须记录 waiver_source 与 waived_by' })
+  /**
+   * R-09（2026-12-19）：**waived 的字段口径与 verificationReady 必须同源**。
+   *   改前只查 `waiver_source` / `waived_by`，而视图侧 `verificationReady` 根本不认 waived
+   *   ⇒ 合法豁免永远过不了 G4；反过来，缺 `waiver_reason` 的豁免在健康面也全绿。
+   *   ⇒ 三件套缺一不可：来源 / 批准人 / 理由（理由 = 为什么这次可以不验证）。
+   */
+  if (status === 'waived') {
+    const missing = [
+      ['waiver_source', txt(u.waiver_source)],
+      ['waived_by', txt(u.waived_by)],
+      ['waiver_reason', txt(u.waiver_reason)],
+    ].filter(([, v]) => v === '').map(([k]) => k)
+    if (missing.length > 0) {
+      out.push({ rule: 'C-26', unit: id, why: '技术验证豁免必须记录 ' + missing.join(' / ') })
+    }
   }
   /**
    * Risk-control verification. When the parent plan declares hard triggers or
@@ -1101,6 +1152,63 @@ export function evidenceProblems(u: StageControlUnit): StageControlProblem[] {
 }
 
 /**
+ * **证据引用统一解析**（2026-12-19 · R-11）—— `basis` / `evidence_refs` / `verification_refs`
+ * 是同一件事的三个字段名（见 `ledger-gen.ts` 的字段契约），判据必须**同源解析**。
+ *
+ * ── 病（实测）────────────────────────────────────────────────────────────
+ *   · `verificationProblems` 只判 `basis` 非空 ⇒ `basis: ['我检查过了']` 也算"有依据"；
+ *   · `acceptanceProblems` 只判 `verification_refs` 非空 ⇒ `['VER-DOES-NOT-EXIST']` 也放行；
+ *   · `verificationReady` 只要**至少一条** ref 能解析成证据 ⇒ 同一组里的假引用被静默吞掉。
+ *   ⇒ 健康面（stage-controls）说绿、门禁面（pipeline-view）说红，或者两边都绿而引用是假的。
+ *
+ * ── 判据 ────────────────────────────────────────────────────────────────
+ *   · 空字段不算"假引用"（"有没有"由各函数的 C-25 / C-7 空值判据负责）；
+ *   · **账本单元编号**形式的引用必须指向真实存在的 `kind === 'evidence'` 单元；
+ *   · `archive/` 路径 / URL / 绝对或相对路径 = 外部证据指针（存在性由 C-9/C-10 负责，这里放行）；
+ *   · 指向不存在的单元、kind 不是 evidence 的单元、或自由文本 ⇒ 一条问题（假引用）。
+ *
+ * @param rule 调用方的规则号（技术验证用 C-25、产品验收用 C-7）——⛔ 不在本函数里另起新号。
+ */
+export function evidenceRefProblems(
+  u: StageControlUnit,
+  units: readonly StageControlUnit[] = [u],
+  rule = 'C-16',
+): StageControlProblem[] {
+  const id = txt(u.id) || '(unit)'
+  const byId = new Map(units.map((x) => [txt(x.id), x]))
+  const out: StageControlProblem[] = []
+  const seen = new Set<string>()
+  for (const field of ['basis', 'evidence_refs', 'verification_refs'] as const) {
+    for (const ref of arr((u as unknown as Record<string, unknown>)[field])) {
+      const key = field + '\u0000' + ref
+      if (seen.has(key)) continue
+      seen.add(key)
+      const hit = byId.get(ref)
+      /**
+       * ⚠ 三种形态要分开判（2026-12-19 实测：真实账本 ACC-063 的 basis 里同时有
+       *   `EVD-072` 与 `archive/2026-11-07-independent-acceptance/ACCEPTANCE-REPORT.md`
+       *   ⇒ 若把 archive 路径也当"假引用"，活账本会整本判红）：
+       *   ① 账本单元编号（`EVD-` / `VER-` / …）⇒ 必须真实存在且 kind = evidence；
+       *   ② `archive/` / URL / 绝对或相对路径 ⇒ 外部证据指针，存在性由 C-9/C-10 那类文件判据负责；
+       *   ③ 其余自由文本（`我检查过了`）⇒ 不是可复核引用。
+       */
+      const looksLikeUnitRef = /^[A-Z][A-Za-z0-9]*-[A-Za-z0-9][A-Za-z0-9-]*$/.test(ref)
+      const looksLikeExternalRef = /^(?:archive\/|https?:\/\/|\/|\.{1,2}\/)/.test(ref)
+      if (looksLikeUnitRef) {
+        if (hit === undefined) {
+          out.push({ rule, unit: id, why: field + ' 引用了不存在的单元 ' + ref + '（⛔ 假引用不算依据）' })
+        } else if (txt(hit.kind) !== 'evidence') {
+          out.push({ rule, unit: id, why: field + ' 引用 ' + ref + ' 不是 evidence（实际 kind=' + (txt(hit.kind) || '(空)') + '）' })
+        }
+      } else if (!looksLikeExternalRef) {
+        out.push({ rule, unit: id, why: field + ' 的自由文本「' + ref + '」不是可复核的证据引用（要写 EVD- 编号 / archive 路径 / URL）' })
+      }
+    }
+  }
+  return out
+}
+
+/**
  * Stage field and relationship problems.
  *
  * Missing user approval is intentionally NOT part of this function. An
@@ -1127,6 +1235,14 @@ export function stageFieldProblems(
    *   ⚠ 两个参数分开是必须的：只传 context 会把既有单元的欠账也算进来（T-06b 死锁）。
    */
   context: readonly StageControlUnit[] = units,
+  /**
+   * 文件存在性回调（由 **server 注入**；纯函数层不读盘）。
+   *
+   * ⚠ 缺省 = 不跑 {@link stageFileProblems}（浏览器侧没有 fs）。
+   *   server 出口（`stageHealthOfLedger` / `stageGateOfLedger` / `stageGateAtLedger`）
+   *   必须注入，否则 C-9 / C-10 又会退化成"零生产调用"。
+   */
+  opts: { exists?: (relPath: string) => boolean } = {},
 ): StageControlProblem[] {
   return [
     ...units.flatMap((u) => [
@@ -1151,6 +1267,14 @@ export function stageFieldProblems(
     ...taskGraphRiskProblems(context),
     ...taskRiskAgainstPlanProblems(context),
     ...riskObjectProblems(context as unknown as Array<Record<string, unknown>>),
+    /**
+     * ── R-10：文件型引用（C-9 / C-10）接回生产判定 ─────────────────────────
+     *
+     * ⚠ 改前 `stageFileProblems` 全仓只有定义与机检调用 ⇒ 账本里写一个
+     *   不存在的 `stage_summary` / `task_brief` / `research_refs` 不会有人报。
+     *   ⇒ 现在由 server 注入 `exists`，本函数把结果并进字段层。
+     */
+    ...(opts.exists === undefined ? [] : stageFileProblems(units, opts.exists)),
   ]
 }
 
@@ -1162,9 +1286,21 @@ export function stageApprovalProblems(units: readonly StageControlUnit[]): Stage
   ].flat()
 }
 
-/** Complete progression health: fields + user gates. */
-export function stageControlProblems(units: readonly StageControlUnit[]): StageControlProblem[] {
-  return [...stageFieldProblems(units), ...stageApprovalProblems(units)]
+/** Complete progression health: fields + user gates + 回炉轮数上限. */
+export function stageControlProblems(
+  units: readonly StageControlUnit[],
+  opts: { exists?: (relPath: string) => boolean } = {},
+): StageControlProblem[] {
+  return [
+    ...stageFieldProblems(units, units, opts),
+    ...stageApprovalProblems(units),
+    /**
+     * ── R-10：回炉轮数上限（C-30）接回生产判定 ───────────────────────────
+     * ⚠ `problems` 作 blocker；`undecidable` 由 `stageHealthOfLedger` 单列，
+     *   ⛔ 不静默当 0 轮（见 `sendBackRoundProblems` 的返回形状）。
+     */
+    ...sendBackRoundProblems(units).problems,
+  ]
 }
 
 /**
@@ -1379,11 +1515,43 @@ export function gateScopeUnits(units: readonly StageControlUnit[], scope: GateSc
   return units.filter((u) => ids.has(txt(u.id)))
 }
 
+/**
+ * 规则 → 阻断归因（**只**用于把 `return` 定位到最早失效阶段）。
+ *
+ * ⚠ 这不是第二套判据：它不改变任何 rule/unit/why，只回答"这条阻塞该退到哪一步"。
+ * ⚠ 未登记的规则 ⇒ 不猜（返回 undefined）：`returnStage` 缺省 ≠ "没有阻塞"。
+ */
+const BLOCK_CAUSE_OF_RULE: Readonly<Record<string, BlockCause>> = {
+  'C-1': 'requirement', 'C-2': 'requirement', 'C-11': 'requirement', 'C-18': 'requirement',
+  'C-3': 'plan', 'C-4': 'plan', 'C-15': 'plan', 'C-19': 'plan',
+  'RP-3': 'plan', 'RP-5': 'plan', 'RP-8': 'plan', 'RP-9': 'plan',
+  'C-5': 'task', 'C-30': 'task',
+  'C-6': 'implementation',
+  'C-25': 'verification', 'C-26': 'verification', 'RP-6': 'verification',
+  'C-7': 'acceptance', 'C-8': 'acceptance', 'C-12': 'acceptance', 'C-13': 'acceptance',
+  'C-14': 'acceptance', 'RP-10': 'acceptance',
+  'C-27': 'closure', 'C-28': 'closure', 'C-29': 'closure',
+  'L-1': 'requirement', 'L-2': 'plan', 'L-3': 'task', 'L-4': 'task',
+}
+
+/** 把一组阻塞归到**最早**失效阶段；一条也归不出时返回 undefined（⛔ 不猜）。 */
+function earliestReturnStageOf(problems: readonly StageControlProblem[]): StageId | undefined {
+  const stages = problems
+    .map((p) => p.cause ?? BLOCK_CAUSE_OF_RULE[p.rule])
+    .filter((c): c is BlockCause => c !== undefined)
+    .map((c) => returnStageOf(c))
+    .filter((s): s is StageId => s !== null)
+  if (stages.length === 0) return undefined
+  return [...stages].sort((a, b) => STAGE_IDS.indexOf(a) - STAGE_IDS.indexOf(b))[0]
+}
+
 /** Scoped gate: project only reports; repairs pass; forward needs a clean scope. */
 export function evaluateGate(input: {
   action: GateAction
   scope: GateScope
   units: readonly StageControlUnit[]
+  /** 文件存在性（server 注入；缺省 = 不跑 C-9/C-10，纯函数层不读盘）。 */
+  exists?: (relPath: string) => boolean
 }): GateDecision {
   const scopeText = input.scope.kind === 'project' ? 'project' : input.scope.kind + ':' + (txt(input.scope.id) || '(missing)')
   /**
@@ -1401,7 +1569,7 @@ export function evaluateGate(input: {
     return { decision: 'go', scope: scopeText, blockers: [], allowedRepairs: [], bypass: 'repair' }
   }
   if (input.scope.kind === 'project') {
-    return { decision: 'go', scope: scopeText, blockers: stageControlProblems(input.units), allowedRepairs: [] }
+    return { decision: 'go', scope: scopeText, blockers: stageControlProblems(input.units, { exists: input.exists }), allowedRepairs: [] }
   }
   /**
    * ⚠⚠ **2026-11-08：作用域门禁也要查闭环**（用户报「新任务没走阶段流程」）。
@@ -1456,10 +1624,17 @@ export function evaluateGate(input: {
   const scopeUnits = gateScopeUnits(input.units, input.scope)
   const scopeIds = new Set(scopeUnits.map((u) => txt(u.id)))
   const blockers = [
-    ...stageControlProblems(scopeUnits),
+    ...stageControlProblems(scopeUnits, { exists: input.exists }),
     ...ledgerClosureProblems(input.units).filter((p) => scopeIds.has(txt(p.unit))),
   ]
-  return { decision: blockers.length === 0 ? 'go' : 'return', scope: scopeText, blockers, allowedRepairs: blockers.map((p) => p.unit) }
+  const returnStage = blockers.length === 0 ? undefined : earliestReturnStageOf(blockers)
+  return {
+    decision: blockers.length === 0 ? 'go' : 'return',
+    scope: scopeText,
+    blockers,
+    allowedRepairs: blockers.map((p) => p.unit),
+    ...(returnStage === undefined ? {} : { returnStage }),
+  }
 }
 
 /** 按证据把阻塞归到最早失效阶段；环境问题返回 null。 */
@@ -1505,16 +1680,16 @@ export function stageFileProblems(
     const id = txt(u.id) || '(unit)'
     for (const ref of [...arr(u.clarify_sources), ...arr(u.research_refs)]) {
       if (isLocalRef(ref) && !exists(ref)) {
-        out.push({ rule: 'C-10', unit: id, why: `研究引用不存在或判不出：${ref}` })
+        out.push({ rule: 'C-10', unit: id, cause: 'plan', why: `研究引用不存在或判不出：${ref}` })
       }
     }
     const summary = txt(u.stage_summary)
     if (summary !== '' && isLocalRef(summary) && !exists(summary)) {
-      out.push({ rule: 'C-9', unit: id, why: `阶段摘要引用不存在或判不出：${summary}` })
+      out.push({ rule: 'C-9', unit: id, cause: 'plan', why: `阶段摘要引用不存在或判不出：${summary}` })
     }
     const brief = txt(u.task_brief)
     if (brief !== '' && isLocalRef(brief) && !exists(brief)) {
-      out.push({ rule: 'C-9', unit: id, why: `任务书引用不存在或判不出：${brief}` })
+      out.push({ rule: 'C-9', unit: id, cause: 'task', why: `任务书引用不存在或判不出：${brief}` })
     }
   }
   return out
@@ -1572,10 +1747,18 @@ export function sendBackRoundProblems(
       undecidable.push(id)
       continue
     }
-    const current = kids.filter((k) => {
-      const kr = txt(k.task_revision)
-      return kr === '' || kr === rev
-    })
+    /**
+     * ── **V-02（2026-12-20）：acc/ver 缺 task_revision ⇒ 判不出，⛔ 不计入当前修订** ──
+     *   头注释写的是「acc/ver 没写 task_revision ⇒ 不猜、单列计数」，
+     *   而改前把空串当成当前修订 ⇒ 3 条无 task_revision 的 send-back 会报 C-30 越界。
+     *   历史账本（迁移前）大量缺该字段 ⇒ 误报结构性阻断。
+     *   ⇒ 任一子判决缺 task_revision ⇒ 本任务单列 undecidable 并跳过（不猜轮数）。
+     */
+    if (kids.some((k) => txt(k.task_revision) === '')) {
+      undecidable.push(id)
+      continue
+    }
+    const current = kids.filter((k) => txt(k.task_revision) === rev)
     const rounds = current.filter((k) => txt(k.status) === 'send-back').length
     if (rounds >= limit) {
       problems.push({
@@ -1589,4 +1772,3 @@ export function sendBackRoundProblems(
   }
   return { problems, undecidable }
 }
-

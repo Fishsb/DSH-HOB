@@ -152,7 +152,8 @@ export function readProjectionUnits(ledgerRoot: string): ProjectionUnitLike[] {
 export function readProjectionUnitsState(ledgerRoot: string):
   | { kind: 'missing' }
   | { kind: 'ok'; units: ProjectionUnitLike[] }
-  | { kind: 'unreadable'; shard: string; code: string } {
+  | { kind: 'unreadable'; shard: string; code: string }
+  | { kind: 'unparseable'; shard: string; why: string } {
   const dir = join(ledgerRoot, 'ledger', 'units')
   if (!existsSync(dir)) return { kind: 'missing' }
   let names: string[]
@@ -170,7 +171,12 @@ export function readProjectionUnitsState(ledgerRoot: string):
       /** ⚠ **点名是哪个分片** —— 只说「读不出来」等于没说。 */
       return { kind: 'unreadable', shard: name, code: String((e as NodeJS.ErrnoException)?.code ?? 'unknown') }
     }
-    for (const u of parseUnitsToml(text)) out.push(u as unknown as ProjectionUnitLike)
+    try {
+      for (const u of parseUnitsToml(text)) out.push(u as unknown as ProjectionUnitLike)
+    } catch (e) {
+      /** 解析失败不是「空账」：点名分片并交给调用方 fail-closed。 */
+      return { kind: 'unparseable', shard: name, why: String((e as Error)?.message ?? e) }
+    }
   }
   return { kind: 'ok', units: out }
 }
@@ -322,7 +328,15 @@ async function applyProjectionLocked(
   fact: ProjectionFact,
   opts: { keepBackups: number; shrinkGuard: number; maxFileBytes: number },
 ): Promise<ProjectionApplyResult> {
-  const units = readProjectionUnits(ledgerRoot)
+  const read = readProjectionUnitsState(ledgerRoot)
+  /** 读故障与空账必须分开：unreadable / unparseable 都返回失败，⛔ 不折叠成 []。 */
+  if (read.kind === 'unreadable') {
+    return { ok: false, key: '', applied: 0, ops: [], reason: `投影读取失败：分片 ${read.shard} 读不出（${read.code}）`, files: [] }
+  }
+  if (read.kind === 'unparseable') {
+    return { ok: false, key: '', applied: 0, ops: [], reason: `投影读取失败：分片 ${read.shard} 解析失败（${read.why}）`, files: [] }
+  }
+  const units = read.kind === 'ok' ? read.units : []
   /**
    * ⚠ 新 RUN 必须钉住**本次实际使用的模型面**（`check:ledger` 的 F-9）：
    *   投影落账与人工落账过**同一道判据**，⛔ 不因为"是自动写的"就少这两项。

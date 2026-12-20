@@ -3,9 +3,13 @@
  *
  * 目的：保留现有 `orch-watches.json.handoffs` 作为可见事实，同时让“投递”
  * 成为可恢复、可重试的 effect。⛔ 不把派发 watch 状态机搬进队列。
+ *
+ * ⚠ **FIX-E1（2026-12-19）**：投递成功 ≠ 账清成功。`clearHandoffs` 的
+ *   `wrote` / `refusal` 必须被检查 —— 清账失败要让这一行**留在队列里重试**，
+ *   ⛔ 不许被“投递成功”的成功回调无条件删行。
  */
 import { join } from 'node:path'
-import { EffectsQueue, openEffectsQueue } from './effects-queue.ts'
+import { EffectsQueue, openEffectsQueue, type EffectEnqueueResult } from './effects-queue.ts'
 import { clearHandoffs, type PersistedHandoff } from './orch-state.ts'
 
 export const HANDOFF_EFFECT = 'handoff-deliver'
@@ -66,7 +70,24 @@ export function startHandoffEffects(
     run: async (payload, key) => {
       const p = payload as { target: string; message: string; handoff: PersistedHandoff }
       await deliver(p.target, p.message, p.handoff)
-      clearHandoffs(stateFile, (h) => handoffEffectKey(h) === key)
+      /**
+       * ⚠⚠ **FIX-E1：清账失败不许被“投递成功”吞掉**（2026-12-19）────────────
+       * 改前：`clearHandoffs(...)` 的返回值整条丢掉 ⇒ 两种情形长得一样：
+       *   · 清掉了（`wrote: true`）；
+       *   · **该清却没清**（`wrote: false` / `refusal`）—— 盘上还留着“已经投过”的记录，
+       *     而 effect 行被成功回调删掉 ⇒ 重启后又投一遍（同一份报告反复送达）。
+       * ⚠ `wrote === false` 本身**不是**失败：没有匹配项时 `clearHandoffs` 本来就不写盘
+       *   （见 `orch-state.ts` 的注释 / `bus.ts` 的同一判据）。
+       *   ⇒ 失败判据 = ① `refusal`（盘读不了，根本判不出匹配）
+       *     或 ② `cleared.length > 0 && wrote !== true`（有匹配但没落盘）。
+       */
+      const cleared = clearHandoffs(stateFile, (h) => handoffEffectKey(h) === key)
+      if (cleared.refusal !== undefined) {
+        throw new Error('handoff-clear-refused: ' + cleared.refusal.reason + ': ' + cleared.refusal.message)
+      }
+      if (cleared.cleared.length > 0 && cleared.wrote !== true) {
+        throw new Error(`handoff-clear-failed: ${cleared.cleared.length} 条匹配但没落盘（${key}）`)
+      }
     },
   })
   q.start()
@@ -82,6 +103,7 @@ export function enqueueHandoff(
   h: PersistedHandoff,
   target: string,
   message: string,
-): void {
-  q.enqueue(HANDOFF_EFFECT, handoffEffectKey(h), { target, message, handoff: h })
+): EffectEnqueueResult {
+  /** ⚠ FIX-E1：入队结果原样带回（persist 失败 ⇒ `ok:false` + pending 条数），⛔ 不许丢。 */
+  return q.enqueue(HANDOFF_EFFECT, handoffEffectKey(h), { target, message, handoff: h })
 }

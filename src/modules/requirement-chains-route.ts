@@ -26,9 +26,10 @@ import {
   buildRequirementChains,
   type RequirementChainsResponse,
 } from '../shared/requirement-chain.ts'
+import { REQUIREMENT_CHAINS_PATH } from '../shared/routes.ts'
 
 export const name = 'dsh-hob-requirement-chains-route'
-export const REQUIREMENT_CHAINS_ROUTE_PATH = '/api/dsh-hob/requirement-chains'
+export const REQUIREMENT_CHAINS_ROUTE_PATH = REQUIREMENT_CHAINS_PATH
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {

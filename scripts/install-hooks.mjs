@@ -3,7 +3,7 @@
  * **装 git hook：让判据在"推之前"必跑**（2026-11-16 · 批次 0 · 对外标准「判据入口必须真的被调用」）。
  *
  * ══ 它治的病 ══════════════════════════════════════════════════════════════════
- *   改前：本仓有 **50 族判据**（`check:all` 聚合入口）、有 `ASSERTION_FLOORS` 与
+ *   改前：本仓有**全部判据族**（`check:all` 聚合入口；族数以 `FAMILY_FLOOR` 为准）、有 `ASSERTION_FLOORS` 与
  *   `FAMILY_FLOOR` 两条下界，**但没有任何东西要求它跑** ——
  *     · `package.json` 的 `build` 只做 `tsc && build:client && write-build-stamp`；
  *     · `.git/hooks/` 里只有 `*.sample`（全是 git 自带的样例，**一个都没启用**）；
@@ -18,7 +18,7 @@
  *   `.git/hooks/pre-push` ⇒ `npm run verify`（= `npm run build && npm run check`）。
  *
  *   ⚠ **为什么是 pre-push 而不是 pre-commit**：
- *     · `verify` 要跑 build + 50 族（实测 60–90 秒量级）⇒ 放 pre-commit 会让人
+ *     · `verify` 要跑 build + 全部判据族（实测 60–90 秒量级）⇒ 放 pre-commit 会让人
  *       **普遍开始用 `--no-verify`**，而"人人绕过"的钩子等于没有钩子；
  *     · pre-push 的语义正好是"这份工作要出去了"，与"判据必须过"对齐。
  *
@@ -62,7 +62,7 @@ export function prePushBody() {
     '#!/bin/sh',
     OUR_MARKER,
     '#',
-    '# 为什么在这里：本仓 50 族判据只有 `npm run check` 一个入口，而没有任何东西要求它跑。',
+    '# 为什么在这里：本仓全部判据族只有 `npm run check` 一个入口，而没有任何东西要求它跑。',
     '# pre-push 是"这份工作要出去了"的那一刻 —— 判据必须在这条路上开火。',
     '# ⚠ 临时绕过：`git push --no-verify`（⛔ 但那样这次推送就没人替你检查了）。',
     'set -e',
@@ -134,5 +134,5 @@ if (process.argv[1] !== undefined && process.argv[1].endsWith('install-hooks.mjs
     process.exit(1)
   }
   console.log(`✓ pre-push hook ${r.action}：${r.path}`)
-  console.log('  它会在每次 git push 前跑 `npm run verify`（= build + 50 族判据）。')
+  console.log('  它会在每次 git push 前跑 `npm run verify`（= build + 全部判据族）。')
 }

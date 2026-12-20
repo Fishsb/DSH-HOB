@@ -45,6 +45,7 @@ import {
   ledgerClosureProblems,
   stageApprovalProblems,
   stageFieldProblems,
+  sendBackRoundProblems,
   type StageControlProblem,
   type StageControlUnit,
 } from './stage-controls.ts'
@@ -76,6 +77,12 @@ export interface LedgerHealth {
   structurallyReady: boolean
   /** 推进层是否干净（= 结构层干净 **且** 用户批准齐备）。 */
   canProceed: boolean
+  /**
+   * C-30 **回炉轮数判不出**的 task（父任务缺 `revision`）。
+   *
+   * ⚠ 单列，⛔ 不静默当 0 轮：`problems` 里没有它，不代表"它没回炉过"。
+   */
+  roundUndecidable: string[]
 }
 
 /**
@@ -99,7 +106,14 @@ function tag(p: StageControlProblem, layer: LedgerHealthProblem['layer']): Ledge
  *   本函数是纯函数，不认识「哪个账本根」，也知道不了 provenance。
  *   （这是**有意**的：账本根是 I/O 事实，纯函数层不许碰。）
  */
-export function ledgerHealthOf(units: readonly StageControlUnit[]): LedgerHealth {
+export function ledgerHealthOf(
+  units: readonly StageControlUnit[],
+  /**
+   * 文件存在性回调（由 **server 注入**）。缺省 = 不跑 C-9/C-10。
+   * ⚠ 本文件是纯函数层（浏览器也会 import）⇒ ⛔ 不许在这里 import node:fs。
+   */
+  opts: { exists?: (relPath: string) => boolean } = {},
+): LedgerHealth {
   /**
    * ⚠ **shape 必须在最前**：\`status="settled"\` 这种「越过封闭集」的行，
    *   后面的 field / closure 判据大多会**因为读不到合法 status 而放行**
@@ -128,9 +142,15 @@ export function ledgerHealthOf(units: readonly StageControlUnit[]): LedgerHealth
       }
     })
 
+  /**
+   * ── R-10：回炉轮数上限（C-30）进入账本健康 ─────────────────────────────
+   * ⚠ `problems` 作 blocker（结构层「字段」档）；`undecidable` 单列在返回值里。
+   */
+  const rounds = sendBackRoundProblems(units)
   const structural: LedgerHealthProblem[] = [
     ...shape,
-    ...stageFieldProblems(units).map((p) => tag(p, 'field')),
+    ...stageFieldProblems(units, units, opts).map((p) => tag(p, 'field')),
+    ...rounds.problems.map((p) => tag(p, 'field')),
     ...ledgerClosureProblems(units).map((p) => tag(p, 'closure')),
   ]
   const approval = stageApprovalProblems(units).map((p) => tag(p, 'approval'))
@@ -151,6 +171,7 @@ export function ledgerHealthOf(units: readonly StageControlUnit[]): LedgerHealth
     },
     structurallyReady: structural.length === 0,
     canProceed: structural.length === 0 && approval.length === 0,
+    roundUndecidable: rounds.undecidable,
   }
 }
 

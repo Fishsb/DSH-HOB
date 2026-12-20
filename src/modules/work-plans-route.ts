@@ -17,9 +17,10 @@ import { declaredLedgerHome } from './orchestrator.ts'
 import { SESSION_POLICY_SERVICE } from '../config.ts'
 import { WORK_MODE_VALUES, type WorkMode } from '../shared/work-mode.ts'
 import { resolveLedgerByName } from '../shared/ledger-catalog.ts'
+import { WORK_PLANS_PATH } from '../shared/routes.ts'
 
 export const name = 'dsh-hob-work-plans-route'
-export const WORK_PLANS_ROUTE_PATH = '/api/dsh-hob/work-plans'
+export const WORK_PLANS_ROUTE_PATH = WORK_PLANS_PATH
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {

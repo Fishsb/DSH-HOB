@@ -61,6 +61,7 @@ import {
   firstAcceptanceReason,
   evaluateGate,
   gateScopeUnits,
+  STAGE_NAMES,
   withProvenanceResolver,
   type GateAction,
   type GateDecision,
@@ -518,16 +519,17 @@ export const DEFAULTS = {
   /** @deprecated v4 起账本不在工作区内；仅作旧配置兼容。 */
   hobDir: '.hob',
   /**
-   * 账本父目录缺省值（**v4 新增**）。
+   * 账本父目录（**必须由预设行显式配置**，v4 口径）。
    *
-   * ⚠ **刻意留空** —— 留空时由 `resolveLedgerRoot` 退到「工作区的**兄弟目录**」
-   *   `<工作区父目录>/.hob-ledgers/<工作区名>/`，**不含任何本机绝对路径**。
+   * ⚠ **留空 = 判不出，不是派生**（B4.4 更正）：`resolveLedgerRoot` 会返回
+   *   `undefined` / `no-ledger-home`，工具直接拒绝并提示补配置。
+   *   ⛔ 没有「兄弟目录 `<工作区父目录>/.hob-ledgers/<工作区名>/`」兜底 —— 那一档已删除。
    *
    *   实测教训（2026-10-08 重启后复核）：这里曾写死 `/home/lk/FF/.hob-ledgers`，
    *   结果在 `cwd=/home/bob/work/myproj` 的环境里账本被写到 **`/home/lk/FF/...`**
    *   （上一台机器的路径）—— 撞可移植性口径 **UD-73③**。
    *
-   * ⇒ 想改父目录就**配这一项**（预设行给出）；不配也能正确工作。
+   * ⇒ 想指定父目录就**配这一项**（预设行给出）；不配 = 判不出，⛔ 不是"自动成立"。
    */
   ledgerHome: '',
   maxFileBytes: 65536,
@@ -725,8 +727,32 @@ export function ledgerRootOf(cfg: HobToolsConfig, exec: ToolRunContext): string 
  * 派单 / 写入前的阶段门禁：从**真实账本**读单元，再用与检查族同一套纯函数判定。
  *
  * ⚠ 只拒绝**非历史豁免**的新单元缺口；历史存量仍按 `pre-control` 只读豁免。
- * ⚠ 读不到账本 ⇒ 返回可读原因，⛔ 不放行（fail-closed），避免“判不出”被当成“没有缺口”。
+ * ⚠ 读不到账本 ⇒ 返回可读原因，⛔ 不放行（fail-closed），避免"判不出"被当成"没有缺口"。
  */
+
+/**
+ * **账本区内文件存在性**（R-10：`stageFileProblems` 的 `exists` 注入点）。
+ *
+ * ⚠ 只回答"这个相对路径在账本区里存不存在"，⛔ 不读内容、⛔ 不出账本区：
+ *   · 绝对路径 / 盘符 / `..` ⇒ 一律 false（判不出 = 按缺失红，⛔ 不逃出账本区）；
+ *   · 外部 URL 由 `stageFileProblems` 自己过滤，不会走到这里。
+ * ⚠ 为什么放 server 层：纯函数层（浏览器也 import）不许 import `node:fs`。
+ */
+function ledgerFileExistsOf(ledgerRoot: string): (relPath: string) => boolean {
+  return (relPath: string): boolean => {
+    const rel = String(relPath ?? '').replace(/\\/g, '/').trim()
+    if (rel === '' || rel.startsWith('/') || /^[A-Za-z]:/.test(rel)) return false
+    const parts = rel.split('/').filter((x) => x !== '' && x !== '.')
+    if (parts.length === 0 || parts.includes('..')) return false
+    try {
+      return existsSync(join(ledgerRoot, ...parts))
+    } catch {
+      /** ⚠ 判不出 ⇒ false（按 C-9/C-10 红），⛔ 不静默当存在。 */
+      return false
+    }
+  }
+}
+
 export function stageGateOfLedger(ledgerRoot: string): string | undefined {
   try {
     const units = readLedgerUnits(ledgerRoot) as StageControlUnit[]
@@ -737,7 +763,7 @@ export function stageGateOfLedger(ledgerRoot: string): string | undefined {
      *   ⚠ 改前这里调的是 `stageControlProblems`（field + approval，**不含 closure**）
      *     ⇒ 与 readiness / /stages 对同一夹具给出不同结论（四套判据的第一套）。
      */
-    const health = withLedgerProvenance(ledgerRoot, () => ledgerHealthOf(units))
+    const health = withLedgerProvenance(ledgerRoot, () => ledgerHealthOf(units, { exists: ledgerFileExistsOf(ledgerRoot) }))
     if (health.problems.length === 0) return undefined
     const first = describeLedgerHealth(health.problems)
     return `阶段门禁未通过：${health.problems.length} 条缺口（${first}）⇒ 先回查需求 / 方案 / 任务，补齐后再推进。`
@@ -840,7 +866,10 @@ export function stageGateAtLedger(
         }
       }
     }
-    return withLedgerProvenance(ledgerRoot, () => evaluateGate({ action: input.action, scope: input.scope, units }))
+    return withLedgerProvenance(ledgerRoot, () => evaluateGate({
+      action: input.action, scope: input.scope, units,
+      exists: ledgerFileExistsOf(ledgerRoot),
+    }))
   } catch {
     return { decision: 'hold', scope: scopeText, blockers: [], allowedRepairs: [] }
   }
@@ -855,7 +884,12 @@ export function gateMessageOf(d: GateDecision): string | undefined {
     return `阶段门禁判不出（${d.scope}）：账本读不到或作用域缺 id ⇒ 本次不推进。`
   }
   const first = d.blockers.slice(0, 5).map((p) => `${p.rule} · ${p.unit} · ${p.why}`).join('；')
-  return `阶段门禁未通过（${d.scope}）：${d.blockers.length} 条缺口（${first}）⇒ 先回查需求 / 方案 / 任务，补齐后再推进。`
+  /**
+   * ⚠ R-10：`returnStage` 必须**有人读** —— 否则又只是换了个名字的零调用。
+   *   判不出时不给这一句（⛔ 不猜一个阶段冒充结论）。
+   */
+  const back = d.returnStage === undefined ? '' : `；最早失效阶段：${STAGE_NAMES[d.returnStage]}（${d.returnStage}）`
+  return `阶段门禁未通过（${d.scope}）：${d.blockers.length} 条缺口（${first}）${back} ⇒ 先回查需求 / 方案 / 任务，补齐后再推进。`
 }
 
 /** 某任务的作用域链是否干净；供派单 / 判决路径复用（⚠ 只判该链，不判全账本）。 */
@@ -876,20 +910,35 @@ export function stageGateOfTask(ledgerRoot: string, taskId: string, action: Gate
  *   `repairOf` 命中判据读的正是本函数的 `blockers`：只改它、不改 ① 会让
  *   「修复写认的 blocker」与「推进门禁认的 blocker」继续分叉 ⇒ 死锁换个方向。
  */
-export function stageHealthOfLedger(ledgerRoot: string): { ok: boolean; blockers: LedgerHealthProblem[]; message?: string } {
+export function stageHealthOfLedger(ledgerRoot: string): {
+  ok: boolean
+  blockers: LedgerHealthProblem[]
+  /**
+   * C-30 **回炉轮数判不出**的 task（父任务缺 `revision`）。
+   * ⚠ 单列诊断，⛔ 不静默当 0 轮（`blockers` 为空 ≠ 它们没回炉过）。
+   */
+  undecidable: string[]
+  message?: string
+} {
   try {
     const units = readLedgerUnits(ledgerRoot) as StageControlUnit[]
-    const health = withLedgerProvenance(ledgerRoot, () => ledgerHealthOf(units))
+    const health = withLedgerProvenance(ledgerRoot, () => ledgerHealthOf(units, { exists: ledgerFileExistsOf(ledgerRoot) }))
     return {
       ok: health.problems.length === 0,
       blockers: health.problems,
-      ...(health.problems.length === 0 ? {} : {
-        message: `账本健康：${health.problems.length} 条全局缺口（不阻塞当前单；逐条见 blockers）`,
-      }),
+      undecidable: health.roundUndecidable,
+      ...(health.problems.length === 0
+        ? (health.roundUndecidable.length === 0 ? {} : {
+          message: `账本健康；但有 ${health.roundUndecidable.length} 条回炉轮数判不出（⛔ 不当作 0 轮）：${health.roundUndecidable.join(' / ')}`,
+        })
+        : {
+          message: `账本健康：${health.problems.length} 条全局缺口（不阻塞当前单；逐条见 blockers）`
+            + (health.roundUndecidable.length === 0 ? '' : `；另有 ${health.roundUndecidable.length} 条回炉轮数判不出：${health.roundUndecidable.join(' / ')}`),
+        }),
     }
   } catch (e) {
     /** ⚠ 判不出 ⇒ `ok:false`（⛔ 不与「健康」共用 true —— 那正是 T-02 要治的病）。 */
-    return { ok: false, blockers: [], message: `账本健康判不出：${String((e as Error)?.message ?? e)}` }
+    return { ok: false, blockers: [], undecidable: [], message: `账本健康判不出：${String((e as Error)?.message ?? e)}` }
   }
 }
 
@@ -930,7 +979,7 @@ export function ledgerReadinessOfRoot(ledgerRoot: string | undefined): LedgerRea
       }
     },
   })
-  return withLedgerProvenance(ledgerRoot, () => assessLedgerReadiness(probe))
+  return withLedgerProvenance(ledgerRoot, () => assessLedgerReadiness(probe, { exists: ledgerFileExistsOf(ledgerRoot) }))
 }
 
 /**
@@ -2028,6 +2077,8 @@ export function createHobTools(cfg: HobToolsConfig = {}, deps: HobToolsDeps = {}
         keepBackups: DEFAULTS.keepBackups,
         shrinkGuard: DEFAULTS.shrinkGuard,
         maxFileBytes: cfg.maxWriteBytes ?? DEFAULTS.maxWriteBytes,
+        /** R-01：`write_hob` 是外部模型入口，任何路径都不得写 stage-approval 决定。 */
+        forbidApprovalDecision: true,
       })
       // ── 记账 + 投递：交给了交接文件（2026-10-10 新增；第 44 轮扩展为"写入即投递"）──
       //   ⚠ 为什么在这一层：落盘层（hob-write）刻意不碰运行态；本层有账本根。

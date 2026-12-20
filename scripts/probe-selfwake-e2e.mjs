@@ -40,17 +40,22 @@ const WAKE = process.env.HOB_WAKE_ARTIFACT !== undefined && process.env.HOB_WAKE
  * ⚠ 连带后果（⚠ 读 `check:all` 的人要知道）：这种机器上 `check:all` 会因本族
  *   记"未执行"而**整体 exit 2**（⛔ 不是 0）—— 那是诚实的"没验过"，⛔ 不是"有问题"。
  */
-const notRun = (why) => {
+const notRun = (why, kind = 'no-object') => {
   console.log('判定：**未执行** —— ' + why)
   console.log('       ⚠ 这不代表"没出问题"，只代表**没东西可验**。')
-  console.log('       ⚠ ⚠ **本族缺看板卡库 ⇒ 未执行是预期行为**（`TASK-2` §1-B 裁定①：保持 exit 2，⛔ 不改 0）；'
-    + '⛔ 本族**不造 fixture 兜底** —— 那会把"真卡数据形状"这个存在理由打折。')
+  if (kind === 'board-missing') {
+    console.log('       ⚠ ⚠ **本族缺看板卡库 ⇒ 未执行是预期行为**（`TASK-2` §1-B 裁定①：保持 exit 2，⛔ 不改 0）；'
+      + '⛔ 本族**不造 fixture 兜底** —— 那会把"真卡数据形状"这个存在理由打折。')
+  } else {
+    console.log('       ⚠ 本族要求：**可读的真实卡库 + 一张“执行方 == 建卡会话”的卡**；本次未满足 ⇒ exit 2（⛔ 不造 fixture）。')
+  }
   console.log('       ⚠ 连带：这种机器上 `npm run check:all` 会因此**整体 exit 2**（⚠ 是"没验过"，⛔ 不是"坏了"）。')
   process.exit(2)
 }
 
 if (!existsSync(WAKE)) notRun(`找不到产物 \`${WAKE}\`（先 \`npm run build\`）`)
-if (!existsSync(BOARD)) {
+const isSelftest = process.argv.includes('--selftest')
+if (!existsSync(BOARD) && !isSelftest) {
   /**
    * ══ ⚠⚠ **"缺看板卡库 ⇒ 未执行（预期）"必须能直接读到**（`TASK-2` §1-B 裁定①）═══
    *
@@ -60,12 +65,14 @@ if (!existsSync(BOARD)) {
    *   （"拿**真**卡数据 + 已出货产物"）打折，等于把判据换成一段自说自话。
    * ⇒ 所以这里**只加一句可读话**，行为一个字没改（仍然 exit 2）。
    */
-  notRun(`读不到看板卡库 \`${BOARD}\``)
+  notRun(`读不到看板卡库 \`${BOARD}\``, 'board-missing')
 }
 
-let board
-try { board = JSON.parse(readFileSync(BOARD, 'utf8')) } catch (e) {
-  notRun(`卡库解析不了（${String(e?.message ?? e)}）`)
+let board = { tasks: [] }
+if (existsSync(BOARD)) {
+  try { board = JSON.parse(readFileSync(BOARD, 'utf8')) } catch (e) {
+    notRun(`卡库解析不了（${String(e?.message ?? e)}）`)
+  }
 }
 const tasks = Array.isArray(board?.tasks) ? board.tasks : []
 
@@ -79,9 +86,9 @@ const selfBound = tasks.find((t) => {
   const owner = t?.createdBy?.sessionId
   return typeof last?.sessionId === 'string' && last.sessionId !== '' && last.sessionId === owner
 })
-if (selfBound === undefined) notRun('卡库里没有"执行方 == 建卡会话"的真卡 ⇒ 本探针无对象可验')
+if (selfBound === undefined && !isSelftest) notRun('卡库里没有"执行方 == 建卡会话"的真卡 ⇒ 本探针无对象可验')
 
-const OWNER = selfBound.createdBy.sessionId
+const OWNER = selfBound?.createdBy?.sessionId ?? ''
 const otherTask = tasks.find((t) => {
   const ex = Array.isArray(t?.executions) ? t.executions : []
   const last = ex[ex.length - 1]

@@ -195,6 +195,13 @@ const noteSkip = (m) => skip.push(m)
 const ok = (m) => note.push(m)
 const bad = (m) => fail.push(m)
 
+/** R-13（2026-12-19）：`permission-tiers.ts` 是 `tools.ts` 的无引用重复白名单，必须不存在。 */
+{
+  const dup = join(root, 'src', 'preset', 'permission-tiers.ts')
+  if (existsSync(dup)) bad('R-13 · `src/preset/permission-tiers.ts` 仍存在（与 tools.ts 的 MODEL_TOOL_ALLOWLIST/PERMISSION_TIERS 重复）')
+  else ok('R-13 ✓ 重复白名单文件 `src/preset/permission-tiers.ts` 已不存在')
+}
+
 /** 取 `prefix: |-` 块（literal block）：从该行起，收集缩进更深且非空的行。 */
 function literalBlock(src, key) {
   const lines = src.split('\n')

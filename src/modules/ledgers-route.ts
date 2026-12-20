@@ -26,9 +26,10 @@ import { buildLedgerCatalog, isSafeLedgerName, type LedgerEntry } from '../share
 import { parseUnitsToml } from '../shared/stages-index.ts'
 import { isPipelineV3 } from '../shared/pipeline.ts'
 import { assessLedgerReadiness, probeFromDirListing } from '../shared/ledger-readiness.ts'
+import { LEDGERS_PATH } from '../shared/routes.ts'
 
 export const name = 'dsh-hob-ledgers-route'
-export const LEDGERS_ROUTE_PATH = '/api/dsh-hob/ledgers'
+export const LEDGERS_ROUTE_PATH = LEDGERS_PATH
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {

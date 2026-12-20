@@ -209,6 +209,18 @@ const ARTIFACT_FIELDS: Readonly<Record<string, readonly string[]>> = {
   req: [
     'title', 'spec', 'acceptance_criteria', 'clarify_examples', 'clarify_questions',
     'clarify_assumptions', 'clarify_sources',
+    /**
+     * ── **R-12：验收对象也是需求的内容身份**（2026-12-19）────────────────────
+     *
+     * ⚠ 改前只绑 `acceptance_criteria`（验收条件的**文本**），不绑
+     *   `acceptance_ids`（这条需求**指向哪几条 ACC**）⇒ 把需求从「验收 A」
+     *   改成「验收 B」时 `artifactDigestOf(req)` 不变，旧批准仍判 approved
+     *   （全量摘要绑定的历史批准直接绕过 C-22）。
+     *   ⚠ 新批准虽已写 `approval_scope_digest`（其中含 `acceptance_ids`），
+     *     但旧批准没有该字段、且"只改验收对象"正是最容易漏掉的产品事实变化。
+     *   ⇒ 内容身份必须覆盖它：改验收对象 ⇒ digest 变 ⇒ 旧批准 stale。
+     */
+    'acceptance_ids',
   ],
   change: [
     'title', 'proposal', 'path_options', 'path_tradeoffs', 'path_decision',

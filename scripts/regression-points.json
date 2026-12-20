@@ -115,7 +115,7 @@
       "defect": "T-02",
       "kind": "contains",
       "file": "src/modules/tools.ts",
-      "needle": "withLedgerProvenance(ledgerRoot, () => ledgerHealthOf(units))",
+      "needle": "ledgerHealthOf(units, { exists: ledgerFileExistsOf(ledgerRoot) })",
       "guards": "账本健康若再出现第二套判据 ⇒ 同一本账在不同入口给出不同结论（T-02 的原病灶：四套判据、四种结论）"
     },
     {
@@ -135,9 +135,9 @@
     {
       "defect": "R-26",
       "kind": "contains",
-      "file": "src/client/routes.ts",
+      "file": "src/shared/routes.ts",
       "needle": "export const WORK_PLANS_PATH = '/api/dsh-hob/work-plans'",
-      "guards": "同一条路由字符串若在第二个地方再写一份 ⇒ 改一处忘一处，面板打到不存在的路径（R-26 的原病灶）"
+      "guards": "同一条路由字符串若在第二个地方再写一份 ⇒ 改一处忘一处，面板打到不存在的路径（R-26 的原病灶；FIX-E2 起唯一来源在 shared/routes.ts）"
     },
     {
       "defect": "T-17",

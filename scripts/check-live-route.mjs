@@ -705,8 +705,9 @@ try {
     const accepted = await projection.applyProjection(betaRoot, {
       kind: 'verdict', taskId: 'TSK-live-flow', verdict: 'pass',
       verifiedAt: new Date().toISOString(),
-      basis: ['EVD-live'], actor: 'session-independent', acceptanceSession: 'session-independent',
-      productConfirmation: '用户确认 live flow', verificationRefs: ['L23 passed'],
+      /** ⚠ R-11：basis / verification_refs 必须是可复核引用；本夹具不建 EVD 单元，用归档报告指针。 */
+      basis: ['archive/2026-12-19-live/L23.md'], actor: 'session-independent', acceptanceSession: 'session-independent',
+      productConfirmation: '用户确认 live flow', verificationRefs: ['archive/2026-12-19-live/L23.md'],
       exampleResults: ['EX-live | pass | EVD-live | live flow 通过'],
     })
     await wait(protocol.LIVE_MERGE_MS + 40)
@@ -727,4 +728,3 @@ try {
 console.log(`\nLive route：通过 ${pass} · 失败 ${fail}`)
 console.log(`处级口径：查了 ${pass + fail} 处 · 过了 ${pass} 处${fail > 0 ? ` · 没过 ${fail} 处` : ''} · 跳过 0 处`)
 process.exitCode = fail > 0 ? 1 : 0
-

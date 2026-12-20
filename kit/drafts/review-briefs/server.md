@@ -2,19 +2,21 @@
 
 > 按 [`_TEMPLATE.md`](./_TEMPLATE.md) 的四节写。⚠ 只写四节，**不加节**。
 
+> **snapshot_commit**：`9bc0444bc07a76b00fcc94ba86f55ca91b0ee7ac`（2026-12-20 按当前工作树实测刷新行号；源码改动后本页行号须同批重取）
+
 ## 一、失败长什么样
 
 这个目录碰**盘**：它的失败形态几乎都是「坏了，但看起来没事」。六种（都实测过）：
 
 1. **把「读不出来」当「没有」**：解析失败的分片若被当空集 ⇒ 账本已坏时写前守卫变静音。
-   现在的出口是 `src/server/hob-write.ts:1258` 起的 `broken.length > 0` 直接 `refuse`（`ledger-unit-unreadable`）。
+   现在的出口是 `src/server/hob-write.ts:1309` 起的 `broken.length > 0` 直接 `refuse`（`ledger-unit-unreadable`）。
 2. **同一个物理文件被算两次**：`index.toml` 同时进「合并数组第一项」与「append 的第三项」
    ⇒ 每条既有单元都命中「合并后重复 ID」⇒ **第二条单元永远写不进**，而错误原因说谎。
-   修法在 `src/server/hob-write.ts:1239` 的 `relIsIndex ? undefined : ...`（T-01）。
+   修法在 `src/server/hob-write.ts:1270` 的 `relIsIndex ? undefined : ...`（T-01）。
 3. **两个写者各做一套 read-modify-write**：同进程按路径复用队列、跨进程靠独占锁。
    绕过 `openEffectsQueue` 自己 new 一个 ⇒ 会在 `runtime/effects.json` 上**丢更新**（`src/server/handoff-effects.ts` 的注释写明这条边界）。
 4. **永久空转**：补投若没有放弃上限，对「目标已归档」这类永久失败就是退避封顶后一直重试，
-   而状态面只看到 attempts 在涨（现在是 `src/server/handoff-effects.ts:63` 的 `maxAttempts: 20`）。
+   而状态面只看到 attempts 在涨（现在是 `src/server/handoff-effects.ts:67` 的 `maxAttempts: 20`）。
 5. **丢了但没有计数**：进程内存队列 + 只有一条 `console.warn` ⇒ 生产日志会滤掉 warn，
    用户输入丢了却**无从读起**（`src/session-policy-service.ts:185` 的 `pendingDropStatsOf` 就是这一面的出口）。
 6. **两档字符集混用**：写侧守卫是「窄」的那档（能不能建），判据侧是「宽」的那档（认不认得出）。

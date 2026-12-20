@@ -49,6 +49,18 @@ export interface EffectState {
   rows: EffectRow[]
 }
 
+/**
+ * `enqueue` 的**可判读结果**（FIX-E1 · 2026-12-19）。
+ *
+ * ⚠ 改前 `enqueue(): void`：`persist()` 把错误交给 `onError` 后照常返回，而缺省
+ *   `onError` 是 noop ⇒ 调用方拿不到任何信号，“入队成功”与“只在内存里”逐字相同。
+ * ⚠ `ok: false` **不等于**这条没进内存：行仍在 `pending()` 里（会继续尝试执行），
+ *   只是**没落盘** ⇒ 重启会丢。`pending` 就是暴露这个差距的读数。
+ */
+export type EffectEnqueueResult =
+  | { ok: true }
+  | { ok: false; error: unknown; pending: number }
+
 export interface EffectHandler {
   run: (payload: unknown, key: string) => Promise<void>
   /** 初始与最大退避毫秒。 */
@@ -155,6 +167,8 @@ export class EffectsQueue {
   private readonly replaced = new Set<string>()
   /** ⚠ 构造时隔离过坏档 ⇒ 这里保留可读事实（供状态/诊断读数）。 */
   readonly recovered: string | undefined
+  /** 缺省 `onError` 最近一次记录的错误（诊断读数；成功不清零）。 */
+  private errorNote: string | undefined
   private started = false
   private stopped = false
   private readonly lockPath: string | undefined
@@ -171,7 +185,23 @@ export class EffectsQueue {
     this.state = loaded.state
     this.recovered = loaded.recovered
     this.now = opts.now ?? (() => Date.now())
-    this.onError = opts.onError ?? (() => {})
+    /**
+     * ── **FIX-E1：缺省 `onError` ⛔ 不再是 noop**（2026-12-19）────────────
+     * 病：persist 失败只进 `onError`，而缺省是 `() => {}` ⇒ 调用方与日志都看不到；
+     *   “入队成功”与“只在内存里、重启即丢”两种情形**逐字相同**。
+     * 现在缺省至少做两件事：① 记进 {@link lastErrorNote}（实例读数）；
+     * ② 打 stderr（宿主无 console 时 try/catch 兜底，不影响队列）；
+     * ③ 错误文本带 `pending N` —— 明确多少条**尚未落盘 / 未完成**。
+     */
+    this.onError = opts.onError ?? ((kind, error) => {
+      this.errorNote = `${kind} 失败：${String((error as Error)?.message ?? error)}（pending ${this.state.rows.length} 条未完成；若这是 persist 失败，它们只在内存里，重启会丢）`
+      try { console.error('[effects-queue] ' + this.errorNote) } catch { /* 无控制台不影响队列 */ }
+    })
+  }
+
+  /** 缺省 `onError` 最近一次记录的错误（自定义 `onError` ⇒ 恒 `undefined`，由调用方自己记）。 */
+  get lastErrorNote(): string | undefined {
+    return this.errorNote
   }
 
   /**
@@ -265,8 +295,13 @@ export class EffectsQueue {
     this.handlers.set(kind, handler)
   }
 
-  /** 事务/记录后的入队入口；同键合并但不改变原队列位置。 */
-  enqueue(kind: string, key: string, payload: unknown): void {
+  /**
+   * 事务/记录后的入队入口；同键合并但不改变原队列位置。
+   *
+   * @returns `ok:true` = 已落盘；`ok:false` = **persist 失败**，错误原样带回，
+   *   并给出仍在内存里的 `pending` 条数（⚠ 这些行没落盘，重启会丢）。
+   */
+  enqueue(kind: string, key: string, payload: unknown): EffectEnqueueResult {
     const current = this.state.rows.find((r) => r.kind === kind && r.key === key)
     if (current !== undefined) {
       current.payload = payload
@@ -281,8 +316,10 @@ export class EffectsQueue {
         attempts: 0, dueAt: this.now(),
       })
     }
-    this.persist()
+    const persisted = this.persist()
     this.kick()
+    if (persisted.ok) return { ok: true }
+    return { ok: false, error: persisted.error, pending: this.state.rows.length }
   }
 
   pending(kind?: string, key?: string): EffectRow[] {
@@ -446,15 +483,18 @@ export class EffectsQueue {
     })()
   }
 
-  private persist(): void {
+  /** @returns `ok:false` ⇒ 这次状态**没落盘**（行仍在内存，重启会丢）；错误同时交给 `onError`。 */
+  private persist(): { ok: true } | { ok: false; error: unknown } {
     try {
       mkdirSync(dirname(this.path), { recursive: true })
       /** 同进程只有一个 writer，但不同账本可能落在同名临时文件名上，故带进程号。 */
       const tmp = `${this.path}.tmp-${process.pid}`
       writeFileSync(tmp, JSON.stringify(this.state, null, 2))
       renameSync(tmp, this.path)
+      return { ok: true }
     } catch (error) {
       this.onError('persist', error)
+      return { ok: false, error }
     }
   }
 }

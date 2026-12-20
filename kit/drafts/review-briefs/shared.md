@@ -2,14 +2,16 @@
 
 > 按 [`_TEMPLATE.md`](./_TEMPLATE.md) 的四节写。⚠ 只写四节，**不加节**。
 
+> **snapshot_commit**：`9bc0444bc07a76b00fcc94ba86f55ca91b0ee7ac`（2026-12-20 按当前工作树实测刷新行号；源码改动后本页行号须同批重取）
+
 ## 一、失败长什么样
 
 这个目录是**判定本体**：服务端、客户端、判据族三方都调它。
 ⇒ 它的失败不是「算错一个数」，而是**同一件事在两处得到不同结论**。四种可观察形态（都实测过）：
 
 1. **强弱判据分叉**：`stageFieldProblems` 用弱判据、闸门用强判据 ⇒ 同一个任务在面板说「可以」、在闸门说「不行」。
-   R-17 的病灶；现在的落点是 `src/shared/stage-controls.ts:1420` 的 `case 'tasks': return units.flatMap(taskFullProblems)`。
-2. **返回 `undefined` 被调用方的 `?? 0` 吃掉**：`revisionOf` 只认字符串（`src/shared/pipeline.ts:178-183`），
+   R-17 的病灶；现在的落点是 `src/shared/stage-controls.ts:1647` 的 `case 'tasks': return units.flatMap(taskFullProblems)`。
+2. **返回 `undefined` 被调用方的 `?? 0` 吃掉**：`revisionOf` 只认字符串（`src/shared/pipeline.ts:189-194`），
    传数字静默返回 `undefined` ⇒ 回执正则要求「第 0 版」⇒ **永远匹配不到**。
    ⚠ 修法不是改 `revisionOf`，是让调用方显式接受 `string | number`（见同文件 `receiptPatternOf`）。
 3. **解析失败被当空集**：`parseUnitsToml` 抛错处若写成 `catch { return [] }`，
@@ -41,6 +43,6 @@
 ---
 
 > ⚠ **本页的来历**（2026-11-18 · 计划第 3 项）：判据族那一页写完后，
->   `src/shared/` 一直是最常被改、也最容易被「看着像对的」骗过去的一块（41 个判定函数、13k 行）。
+>   `src/shared/` 一直是最常被改、也最容易被「看着像对的」骗过去的一块（42 个判定函数、13k 行）。
 >   这里记的四条形态**都来自本仓真实缺陷**（R-17 / pipeline 的 revision 陷阱 / O-33 / client-deps 族），
 >   ⛔ 不是从「纯函数应该注意什么」抄来的通用建议。

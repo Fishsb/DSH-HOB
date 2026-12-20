@@ -3,8 +3,11 @@
 > ⚠ 本卷每段都是 `preset/dsh-hob/preset-dsh-hob.patch.yml` 的 `prefix` 正文**逐字**片段（⛔ 未改写）。
 > ⚠ `<!-- source: … -->` = 该段在原文里的前 110 字符 ⇒ `check:workflow` 的 **F5** 子串核对。
 > ⚠ `<!-- level: N -->` / `<!-- order: N -->` = 该标题在**原文里的层级与位置** ⇒ 生成器据此还原层级与次序。
-> ⚠ intake 七节里 `**Test:**` / `**First move:**` 已进 `workflow.toml`，卷内只收其余例子与坑；
+> ⚠ intake 十节里 `**Test:**` / `**First move:**` 已进 `workflow.toml`，卷内只收其余例子与坑；
 >   归并时生成器会把它们**放回该节最前面** ⇒ **每节只出现一次**。
+> ⚠ **`The five steps` 是历史原文（只读）**：本节是切换前原文的冻结片段，其中的「五步」是旧口径；
+>   现行业务阶段口径是 **Pipeline v3 六阶段 + G6 收口门**（见 `kit/drafts/architecture-overview.md` §3），
+>   ⛔ 本节不再作为运行时现行阶段规则。
 
 
 <!-- level: 2 -->
@@ -227,6 +230,7 @@ Pick the first set that applies:
 - `report` (nothing dispatched, reporting): 这轮结论 / 项目位置 / 还没验证 / 要你决定的
 - `decide` (blocked, user must choose): 这轮结论 / 卡在哪 / 要你决定的 / 还没验证
 - `talk` (nothing changed, only answered or discussed): 结论 / 分歧或未知 / 下一步
+- `gate` (ready, waiting for G1/G2 receipt): 这轮结论 / G 闸门 / 要你确认的 / 还没验证
 - a turn that dispatched work still uses `report` for the brief; the directive above carries the detail
 
 Never mix sets, never add a block the set lacks, never drop one it has. A block with nothing in it uses that block's own wording.
@@ -239,9 +243,9 @@ The GAP in one or two sentences: what is now true, what is still missing or stuc
 
 The first line is the stage reading, in exactly this form:
 
-当前：第 N 步 · <步名> · <对象或动作>
+当前：第 N 步 · <步名> · <状态> · <一句话对象或动作>
 
-N and the step name come from the seven steps (需求规格 / 实现方案 / 任务图 / 任务执行 / 技术验证 / 产品验收 / 交付收口); the object is the one item this turn is moving (for example `TSK-080 已派，等回传`). It must agree with the Pipeline view's `activeStage`; the next line names the G1/G2 gate, and the third names the responsible actor and action. When it cannot be decided write `当前：判不出（原因）` rather than dropping the lines.
+N and the step name come from the business stages 1..6; `<状态>` is this turn's state; 交付收口 is not a seventh step -- it is the final **G6 收口门** after business stage 6. The object is this turn's item. It must agree with the Pipeline view's `activeStage`; the next two lines name the gate and the responsible actor/action. When it cannot be decided write `当前：判不出（原因）` rather than dropping the lines.
 
 ### 还没验证
 Name the claim that is not yet proven and what would prove it. Never "should be fine". If you cannot name it, say that. Nothing outstanding: 没有了.

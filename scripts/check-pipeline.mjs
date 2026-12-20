@@ -896,6 +896,250 @@ console.log(`PIPE 组：通过 ${pass} · 失败 ${fail}`)
   } else for (const x of p) bad(`PIPE-31 · ${x}`)
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// R-07（2026-12-19）：G3 派活与视图口径 —— 4 组纯函数探针 + 1 组旧修订 ACC
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// 审计实测（/tmp/hob-probe-pipeline2 / sibling / dep / draft-plan / oldacc）：
+//   · 多需求方案只算第一条需求 ⇒ R-2 的 AC 无覆盖时 dispatchProblems=[]；
+//   · 同方案兄弟任务缺 task_brief ⇒ 视图 G3 卡住、派发照样放行；
+//   · depends_on 指向真实 req（非 task）⇒ 悬空集为空、派发放行；
+//   · draft/proposed 方案的 built 任务被算进任务图 ⇒ 第 3 步假完成；
+//   · 任务 rev2 有 ACC rev1 + ACC rev2 ⇒ 旧 ACC 永久毒化 G5 且 blockedBy=[]。
+// ⇒ 每组都做「红 + 绿」两向，⛔ 只测红不测绿时"一律拒绝"也能过。
+
+/** R-07 组共用夹具：低风险 / 内部交付的合法 v3 需求 + 方案 + 任务。 */
+const P35_DIMS = ['scope=local', 'severity=negligible', 'reversibility=easy', 'detectability=automatic', 'uncertainty=known', 'changeSurface=one-point', 'dependencies=independent', 'verificationMaturity=proven', 'recoveryTime=minutes', 'exposure=internal']
+const P35_RISK = riskPolicy.riskAssessmentOf({ hardTriggers: [], dimensions: Object.fromEntries(P35_DIMS.map((d) => d.split('='))), delivery: 'internal' })
+const p35Req = (id, ac) => ({ id, kind: 'req', status: 'agreed', title: '需求 ' + id, pipeline_version: 'v3', revision: '1', spec: '规格', acceptance_criteria: [ac], clarify_examples: ['例子：' + ac] })
+const p35Plan = (id, reqs, status = 'settled') => ({ id, kind: 'change', status, title: '方案 ' + id, pipeline_version: 'v3', revision: '1', path_options: ['A', 'B'], path_tradeoffs: ['A 快', 'B 稳'], path_decision: '选 A', requirement_coverage: reqs.map((r) => r.id + ': 覆盖'), req_ids: reqs.map((r) => r.id), delivery_scope: 'internal', risk_tier: 'low', risk_rule_version: 'v1', risk_dimensions: P35_DIMS, risk_inputs_digest: P35_RISK.inputsDigest, risk_assessed_at: '2026-01-01T00:00:00Z', risk_assessed_by: 'Hob', risk_binding_version: '1', risk_assessment_ref: 'RSK-P35', reviewer: '' })
+const p35Task = (id, parent, refs, extra = {}) => ({ id, kind: 'task', status: 'todo', title: '任务 ' + id, parent, pipeline_version: 'v3', revision: '1', task_brief: 'archive/2026-01-01-x/TASK.md', counterexamples: ['空输入'], stop_conditions: ['遇阻即停'], return_to: 'back-to-plan', acceptance_criteria_refs: refs, task_risk: 'low', risk_reasons: [], requires_isolation: 'false', requires_review: 'false', requires_serial_execution: 'false', touched_surfaces: [], irreversible_actions: [], ...extra })
+
+// PIPE-35 · R-07 (1/4)：多需求方案的 G3 覆盖必须逐条需求算
+{
+  const p = []
+  const r1 = p35Req('R-P35-1', 'AC-1 | 导出可打开')
+  const r2 = p35Req('R-P35-2', 'AC-2 | 导入可打开')
+  const plan35 = p35Plan('CHG-P35', [r1, r2])
+  const t1 = p35Task('TSK-P35-1', plan35.id, ['AC-1'])
+  plan35.risk_binding_digest = pipeline.riskBindingDigestOf(plan35, [r1, r2, plan35])
+  const units = [r1, r2, plan35, t1, approval(r1, 1, pipeline.artifactDigestOf(r1)), approval(r2, 1, pipeline.artifactDigestOf(r2)), approval(plan35, 1, pipeline.artifactDigestOf(plan35))]
+  const gate = view.pipelineDispatchProblems(units, t1)
+  if (!gate.some((x) => x.rule === 'G3' && x.why.includes('AC-2') && x.why.includes('R-P35-2'))) {
+    p.push('R-P35-2 的 AC-2 无任务覆盖，派发却没有 G3 缺口：' + JSON.stringify(gate))
+  }
+  /** 正向：补一条覆盖 AC-2 的任务 ⇒ G3 缺口必须消失（证明判据不是"一律报缺口"）。 */
+  const t2 = p35Task('TSK-P35-2', plan35.id, ['AC-2'])
+  const gateCovered = view.pipelineDispatchProblems([...units, t2], t1)
+  if (gateCovered.some((x) => x.rule === 'G3' && x.why.includes('AC-2'))) {
+    p.push('补上覆盖 AC-2 的任务后仍报缺口 ⇒ 判据恒红')
+  }
+  if (p.length === 0) {
+    ok('PIPE-35 ✓ **R-07 (1/4)**：多需求方案的 G3 覆盖逐条需求算 —— 只覆盖第一条时派发被 G3 拦住；补上第二条的任务后放行（两向）')
+  } else for (const x of p) bad('PIPE-35 · ' + x)
+}
+
+// PIPE-36 · R-07 (2/4)：draft / proposed 方案的任务不许计入任务图
+{
+  const p = []
+  const r = p35Req('R-P36', 'AC-1 | 可打开')
+  const settled = p35Plan('CHG-P36-1', [r], 'settled')
+  const draft = p35Plan('CHG-P36-2', [r], 'proposed')
+  draft.revision = '2'
+  const draftTask = p35Task('TSK-P36-DRAFT', draft.id, ['AC-1'], { status: 'built' })
+  /** ⚠ 先算 risk_binding_digest 再算批准摘要：artifactDigestOf 覆盖该字段，顺序反了会造出 stale 批准。 */
+  settled.risk_binding_digest = pipeline.riskBindingDigestOf(settled, [r, settled])
+  const units = [r, settled, draft, draftTask, approval(r, 1, pipeline.artifactDigestOf(r)), approval(settled, 1, pipeline.artifactDigestOf(settled))]
+  const v = view.pipelineViewOf(r, units)
+  const g = view.taskGraphOf(r, units)
+  if (v.activeStage !== 3 || v.gate !== 'G3-tasks') {
+    p.push('当前已定方案零任务，视图却没有停在 G3：' + v.activeStage + '/' + v.gate)
+  }
+  if (g.nodes.length !== 0) p.push('draft/proposed 方案的任务被算进任务图：' + JSON.stringify(g.nodes.map((n) => n.id)))
+  /** 正向：把 draft 改成 settled（revision 更高 ⇒ 成为当前方案）⇒ 任务图必须认它。 */
+  const nowSettled = { ...draft, status: 'settled' }
+  const g2 = view.taskGraphOf(r, [r, settled, nowSettled, draftTask, approval(r, 1, pipeline.artifactDigestOf(r)), approval(nowSettled, 2, pipeline.artifactDigestOf(nowSettled))])
+  if (!g2.nodes.some((n) => n.id === 'TSK-P36-DRAFT')) {
+    p.push('当前已定方案的任务没被任务图认：' + JSON.stringify(g2.nodes.map((n) => n.id)))
+  }
+  if (p.length === 0) {
+    ok('PIPE-36 ✓ **R-07 (2/4)**：任务图只认 currentPlanOfStrict 的**已定**方案 —— draft/proposed 方案的 built 任务不再让第 3 步假完成；改成 settled 后必须认它（两向）')
+  } else for (const x of p) bad('PIPE-36 · ' + x)
+}
+
+// PIPE-37 · R-07 (3/4)：depends_on 只认真实 task（指向需求 / 方案也算悬空）
+{
+  const p = []
+  const r = p35Req('R-P37', 'AC-1 | 可打开')
+  const plan37 = p35Plan('CHG-P37', [r])
+  const t = p35Task('TSK-P37', plan37.id, ['AC-1'], { depends_on: ['R-P37'] })
+  plan37.risk_binding_digest = pipeline.riskBindingDigestOf(plan37, [r, plan37])
+  const units = [r, plan37, t, approval(r, 1, pipeline.artifactDigestOf(r)), approval(plan37, 1, pipeline.artifactDigestOf(plan37))]
+  const g = view.taskGraphOf(r, units)
+  if (!g.dangling.some((d) => d === 'TSK-P37 → R-P37')) {
+    p.push('depends_on 指向真实 req 没有被判悬空：' + JSON.stringify(g.dangling))
+  }
+  const node = g.nodes.find((n) => n.id === 'TSK-P37')
+  if (node === undefined || !node.blockedBy.some((x) => x.includes('不是任务'))) {
+    p.push('节点 blockedBy 没有说清「不是任务」：' + JSON.stringify(node))
+  }
+  const gate = view.pipelineDispatchProblems(units, t)
+  if (!gate.some((x) => x.rule === 'G3' && x.why.includes('任务依赖悬空'))) {
+    p.push('派发没有拦住非任务的 depends_on：' + JSON.stringify(gate))
+  }
+  /** 正向：依赖真实 task ⇒ 不得再报悬空（证明判据不是"有 depends_on 就报"）。 */
+  const t2 = p35Task('TSK-P37-2', plan37.id, [])
+  const tGood = p35Task('TSK-P37-3', plan37.id, ['AC-1'], { depends_on: ['TSK-P37-2'] })
+  const gGood = view.taskGraphOf(r, [r, plan37, t2, tGood, approval(r, 1, pipeline.artifactDigestOf(r)), approval(plan37, 1, pipeline.artifactDigestOf(plan37))])
+  if (gGood.dangling.length !== 0) p.push('依赖真实 task 仍被判悬空：' + JSON.stringify(gGood.dangling))
+  if (p.length === 0) {
+    ok('PIPE-37 ✓ **R-07 (3/4)**：depends_on 只认真实 task —— 指向 req 时 graph.dangling / 节点 blockedBy / 派发 G3 三处都点名；依赖真实 task 时不误报（两向）')
+  } else for (const x of p) bad('PIPE-37 · ' + x)
+}
+
+// PIPE-38 · R-07 (4/4)：派活前必须对同方案全部任务跑 taskFullProblems
+{
+  const p = []
+  const r = p35Req('R-P38', 'AC-1 | 可打开')
+  const plan38 = p35Plan('CHG-P38', [r])
+  const t1 = p35Task('TSK-P38-1', plan38.id, ['AC-1'])
+  const t2 = { id: 'TSK-P38-2', kind: 'task', status: 'todo', title: '任务2', parent: plan38.id, pipeline_version: 'v3', revision: '1', return_to: 'back-to-plan', acceptance_criteria_refs: [], task_brief: '', counterexamples: [], stop_conditions: [], task_risk: '' }
+  plan38.risk_binding_digest = pipeline.riskBindingDigestOf(plan38, [r, plan38])
+  const units = [r, plan38, t1, t2, approval(r, 1, pipeline.artifactDigestOf(r)), approval(plan38, 1, pipeline.artifactDigestOf(plan38))]
+  const gate = view.pipelineDispatchProblems(units, t1)
+  if (!gate.some((x) => x.rule === 'C-5' && x.unit === 'TSK-P38-2')) {
+    p.push('兄弟任务缺 task_brief，派发 TSK-P38-1 却没被 C-5 拦住：' + JSON.stringify(gate))
+  }
+  if (!gate.some((x) => x.rule === 'RP-4' && x.unit === 'TSK-P38-2')) {
+    p.push('兄弟任务缺 task_risk，派发却没被 RP-4 拦住')
+  }
+  const v = view.pipelineViewOf(r, units)
+  if (!v.blockedBy.some((x) => x.includes('TSK-P38-2') && x.includes('C-5'))) {
+    p.push('视图 blockedBy 没有点名兄弟任务 C-5 ⇒ 两边口径仍然分叉')
+  }
+  /** 正向：补齐兄弟任务 ⇒ 派发不得再报它的 C-5 / RP-4。 */
+  const fixed = { ...t2, task_brief: 'archive/x.md', counterexamples: ['e'], stop_conditions: ['s'], task_risk: 'low' }
+  const gateOk = view.pipelineDispatchProblems([r, plan38, t1, fixed, approval(r, 1, pipeline.artifactDigestOf(r)), approval(plan38, 1, pipeline.artifactDigestOf(plan38))], t1)
+  if (gateOk.some((x) => x.unit === 'TSK-P38-2' && (x.rule === 'C-5' || x.rule === 'RP-4'))) {
+    p.push('补齐兄弟任务后仍被拦 ⇒ 判据恒红')
+  }
+  if (p.length === 0) {
+    ok('PIPE-38 ✓ **R-07 (4/4)**：派活前对同方案全部任务跑 taskFullProblems —— 兄弟任务缺 task_brief / task_risk 时派发 TSK-P38-1 被拦，且与视图 blockedBy 同源；补齐后放行（两向）')
+  } else for (const x of p) bad('PIPE-38 · ' + x)
+}
+
+// PIPE-39 · R-08：旧修订 ACC 不再永久毒化 G5（且不许静默）
+{
+  const p = []
+  const r = p35Req('R-P39', 'AC-1 | 可打开')
+  const plan39 = p35Plan('CHG-P39', [r])
+  const task39 = p35Task('TSK-P39', plan39.id, ['AC-1'], { status: 'built', built_by: 'dev', revision: '2' })
+  const run39 = { id: 'RUN-P39', kind: 'run', status: 'returned', parent: task39.id, pipeline_version: 'v3', revision: '1', task_revision: '2', progress_refs: ['EVD-P39'], built_by: 'dev' }
+  const evd39 = { id: 'EVD-P39', kind: 'evidence', status: 'recorded', reading: '命令通过', evidence_kind: 'command', command: 'npm test', exit_code: '0' }
+  const ver39 = { id: 'VER-P39', kind: 'verification', status: 'pass', parent: task39.id, pipeline_version: 'v3', revision: '1', task_revision: '2', verifier: 'qa', verification_session: 'sess-qa', verified_at: '2026-01-02T00:00:00Z', basis: ['EVD-P39'], criteria_refs: ['AC-1'] }
+  const mkAcc39 = (id, taskRevision, at) => ({ id, kind: 'acc', status: 'pass', parent: task39.id, pipeline_version: 'v3', revision: '1', task_revision: taskRevision, actor: 'user-' + id, acceptance_session: 'sess-' + id, product_confirmation: '接受', verification_refs: ['EVD-P39'], example_results: ['EX-1 | pass | EVD-P39 | 结果'], verified_at: at, risk_residual_tier: 'low' })
+  const accOld = mkAcc39('ACC-P39-OLD', '1', '2026-01-02T01:00:00Z')
+  const accNew = mkAcc39('ACC-P39-NEW', '2', '2026-01-03T01:00:00Z')
+  plan39.risk_binding_digest = pipeline.riskBindingDigestOf(plan39, [r, plan39])
+  const base39 = [r, plan39, task39, run39, evd39, ver39, approval(r, 1, pipeline.artifactDigestOf(r)), approval(plan39, 1, pipeline.artifactDigestOf(plan39))]
+  /** ① 只有旧修订 ACC ⇒ 不算通过，但 blockedBy 必须点名它（⛔ 不是"永久毒化且一声不吭"）。 */
+  const onlyOld = view.pipelineViewOf(r, [...base39, accOld])
+  if (onlyOld.gate !== 'G5-acceptance') p.push('只有旧修订 ACC 时没有停在 G5：' + onlyOld.activeStage + '/' + onlyOld.gate)
+  if (!onlyOld.blockedBy.some((x) => x.includes('ACC-P39-OLD') && x.includes('旧修订'))) {
+    p.push('旧修订 ACC 没有被 blockedBy 点名：' + JSON.stringify(onlyOld.blockedBy))
+  }
+  /** ② 旧修订 ACC + 当前修订 ACC ⇒ 验收必须按当前修订通过，旧 ACC 不再毒化，blockedBy=[]。 */
+  const both = view.pipelineViewOf(r, [...base39, accOld, accNew])
+  if (both.chainCompleted !== true) p.push('有当前修订 ACC 仍被判未接受 ⇒ 旧 ACC 仍在永久毒化')
+  if (both.blockedBy.length !== 0) p.push('当前修订 ACC 已可验收，blockedBy 仍非空：' + JSON.stringify(both.blockedBy))
+  if (!(both.activeStage === 6 && both.gate === 'G6-closure')) p.push('验收通过后没有进入 G6：' + both.activeStage + '/' + both.gate)
+  if (p.length === 0) {
+    ok('PIPE-39 ✓ **R-08**：旧修订 ACC 只在它是唯一 ACC 时被 blockedBy 点名；有当前修订 ACC 时按当前修订通过（chainCompleted=true、blockedBy=[]），⛔ 不再永久毒化 G5（两向）')
+  } else for (const x of p) bad('PIPE-39 · ' + x)
+}
+
+
+// PIPE-40: R-12 —— 需求的内容身份必须覆盖 acceptance_ids（改验收对象 ⇒ 旧批准 stale）
+{
+  const reqA = { ...req, acceptance_ids: ['ACC-P40-A'] }
+  const reqB = { ...req, acceptance_ids: ['ACC-P40-B'] }
+  const p = []
+  /** ① 内容身份：只改验收对象，digest 必须变（改前 ARTIFACT_FIELDS.req 没有 acceptance_ids）。 */
+  if (pipeline.artifactDigestOf(reqA) === pipeline.artifactDigestOf(reqB)) {
+    p.push('只改 acceptance_ids 时 artifactDigestOf(req) 不变 ⇒ 内容身份没有覆盖验收对象')
+  }
+  /** ② 全量摘要绑定的旧批准：改验收对象 ⇒ stale（历史批准没有 approval_scope_digest）。 */
+  const fullBound = approval(reqA, 3, pipeline.artifactDigestOf(reqA))
+  const approvedA = pipeline.approvalStateOf(reqA, [reqA, fullBound])
+  const staleB = pipeline.approvalStateOf(reqB, [reqB, fullBound])
+  if (approvedA.state !== 'approved') p.push(`未改验收对象时旧批准被误判 ${approvedA.state}`)
+  if (staleB.state !== 'stale') p.push(`改验收对象后旧批准仍判 ${staleB.state}（应为 stale）⇒ C-22 被绕过`)
+  /** ③ 作用域摘要绑定的新批准：approval_scope_digest 也必须咬住 acceptance_ids。 */
+  const scopeBound = approval(reqA, 3, 'fnv64:old', 'approve', { approval_scope_digest: pipeline.approvalScopeDigestOf(reqA) })
+  const scopeSame = pipeline.approvalStateOf({ ...reqA, revision: '4' }, [scopeBound])
+  const scopeChanged = pipeline.approvalStateOf(reqB, [reqB, scopeBound])
+  if (!(scopeSame.state === 'approved' && scopeSame.scopeBound === true)) p.push('产品事实未变时作用域批准没有继续有效（审批疲劳回归）')
+  if (scopeChanged.state !== 'stale') p.push(`改验收对象后作用域批准仍判 ${scopeChanged.state}（应为 stale）`)
+  /** ④ 反向：验收对象不变 ⇒ 旧批准仍有效（⛔ 不是一律 stale）。 */
+  const same = pipeline.approvalStateOf(reqA, [reqA, approval(reqA, 3, pipeline.artifactDigestOf(reqA))])
+  if (same.state !== 'approved') p.push('验收对象未变却判 stale（判据恒红）')
+  /**
+   * ⑤ FIX-V05：hob_orch_control verify 必须暴露并透传 waiver 三件套。
+   *   ⚠ 与 ①~④ 同一断言计数（不新增 PIPE id / 不抬全局 floor）。
+   */
+  const schemaMod = await import(pathToFileURL(join(root, 'src', 'modules', 'orch-control-schema.ts')).href)
+  const params = schemaMod.ORCH_CONTROL_PARAMETERS ?? {}
+  const fields = ['waiverSource', 'waivedBy', 'waiverReason']
+  for (const f of fields) {
+    if (params[f]?.type !== 'string') p.push(`V-05 · schema 缺 ${f} 的 string 字段（实测 ${JSON.stringify(params[f] ?? null)}）`)
+    else if (!String(params[f]?.description ?? '').includes('仅 verdict=waived')) {
+      p.push(`V-05 · schema 的 ${f} description 没写「仅 verdict=waived 时必需」`)
+    }
+  }
+  if (!String(params.action?.description ?? '').includes('waiverReason')) p.push('V-05 · action description 没说明 waived 三件套')
+  /** verify-action 的入口参数类型也必须有三字段（V-01 已经实现；这里钉住不被删）。 */
+  const verifyActionSrc = readFileSync(join(root, 'src', 'modules', 'verify-action.ts'), 'utf8')
+  for (const f of fields) {
+    if (!verifyActionSrc.includes(f + '?: unknown')) p.push(`V-05 · verify-action VerifyArgs 缺 ${f}?: unknown`)
+  }
+  /** orchestrator 的类型面：fact union 与 control execute 参数各一处，共 ≥2 次才算透传类型完整。 */
+  const orchSrc = readFileSync(join(root, 'src', 'modules', 'orchestrator.ts'), 'utf8')
+  for (const f of fields) {
+    const n = (orchSrc.match(new RegExp(f + '\\?: string', 'g')) ?? []).length
+    if (n < 2) p.push(`V-05 · orchestrator 的 ${f}?: string 只出现 ${n} 次（应同时出现在投影事实与 control 参数类型）`)
+  }
+  /** 独立探针：真调 control.execute verify ⇒ 断言投影事实拿到三件套；缺 waiverReason ⇒ 拒绝并点名。 */
+  const { createHobOrchTools } = await import(pathToFileURL(join(root, 'src', 'modules', 'orchestrator.ts')).href)
+  const captured = []
+  const tools = createHobOrchTools({}, undefined, undefined, undefined, undefined, () => ({
+    apply: async (fact) => { captured.push(fact); return { ok: true, applied: 1 } },
+  }))
+  const exec = { agent: { id: 'session-p41' } }
+  const base = {
+    action: 'verify', taskId: 'TSK-P41', verdict: 'waived', basis: ['EVD-P41'],
+    waiverSource: '用户批准豁免', waivedBy: 'user', waiverReason: '环境无可用真机',
+  }
+  const okRaw = await tools.control.execute(base, exec)
+  const okOut = JSON.parse(okRaw)
+  if (okOut.ok !== true) p.push('V-05 · waiver 三件套齐全的 verify 被拒：' + String(okRaw).slice(0, 160))
+  const fact = captured[0] ?? {}
+  if (fact.kind !== 'verify' || fact.waiverSource !== '用户批准豁免' || fact.waivedBy !== 'user' || fact.waiverReason !== '环境无可用真机') {
+    p.push('V-05 · schema→runVerify 三件套没有原样到投影：' + JSON.stringify(fact))
+  }
+  const missing = { ...base }
+  delete missing.waiverReason
+  const missRaw = await tools.control.execute(missing, exec)
+  const miss = JSON.parse(missRaw)
+  if (miss.ok !== false || !String(miss.reason ?? '').includes('waiverReason')) {
+    p.push('V-05 · 缺 waiverReason 的 waived 调用没有被拒且点名：' + String(missRaw).slice(0, 160))
+  }
+  if (p.length === 0) {
+    ok('PIPE-40 ✓ **R-12：验收对象在需求内容身份里**：只改 acceptance_ids ⇒ artifactDigestOf 变、'
+      + '全量摘要与作用域摘要两种旧批准都 stale；不改则继续有效（⚠ 两向都测）；'
+      + '**同组 FIX-V05**：hob_orch_control verify schema 三字段 / orchestrator 透传 / 缺 waiverReason 拒绝并点名（真调 control.execute 探针）')
+  } else for (const x of p) bad(`PIPE-40 · ${x}`)
+}
+
 console.log(`处级口径：查了 ${pass + fail} 处 · 过了 ${pass} 处${fail > 0 ? ` · 没过 ${fail} 处` : ''} · **跳过 0 处**`)
 console.log('')
 if (fail > 0) process.exit(1)
